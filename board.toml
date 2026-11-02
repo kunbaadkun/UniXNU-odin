@@ -50,6 +50,25 @@ DEVICE_MODEL = "odin"
 # [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
 # Header version and OS version come from unpack_bootimg of the stock odin boot image.
 
+# Storage geometry, deliberately absent. `scripts/unixnu/userdata.py` computes the image capacity
+# from first_lba and last_lba, so a placeholder number would silently build a wrong image instead of
+# failing. Fill this in only from this unit's own GPT (commands in FACTS.md, "Still required"):
+#
+# [userdata]
+# first_lba = REQUIRED_FROM_DEVICE_GPT
+# last_lba = REQUIRED_FROM_DEVICE_GPT
+# lba_bytes = 4096
+# windows = [
+#   { name = "OS", component = "OS" },
+#   { name = "SystemOS", component = "Cryptex1,SystemOS", optional = true },
+# ]
+#
+# The kernel side is off too, and for the same reason: package/OdinUfsTransport.c proves the
+# transport, but upstream ShengUfs is SM8550-scoped (its GccUfs.h hardcodes that generation's branch
+# offsets and stream 0x60), so CONFIG_XNU_NATIVE_UFS stays unset until a SM8350 component carries
+# the two SMMU takeover behaviours in package/OdinUfsSmmu.c. native-ufs-root=1 joins kernel_args
+# at the same moment, never before.
+
 [payload]
 volume = "ODIN"
 size_mib = 192
@@ -68,3 +87,7 @@ unixnu = "../UniXNU"
 chip_id = "207"
 # Platform seed: supply through --unique-chip-id, never commit it.
 unique_chip_id = "required"
+# Root selection needs the APFS root volume UUID of the OS image inside the selected IPSW
+# (docs/guide/userdata.md step 3). It is read from the image on macOS, not from the device, so it
+# is obtainable now; until it is, the ADT cannot publish /chosen/root-matching.
+# root_match_volume_uuid = "REQUIRED_ROOT_VOLUME_UUID"

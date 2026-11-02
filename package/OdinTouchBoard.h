@@ -53,7 +53,10 @@
 #define TB_SE_VOTE_BIT 25u             /* [V] */
 #define TB_SE_CFG_REG 0x1839cu         /* [V] */
 #define TB_SE_RCG_REG 0x183a0u         /* [V] */
-#define TB_UFS_GDSC 0x75004u           /* [V] lahaina.dtsi:2563-2649, BCR 0x75000 + 4 */
+#define TB_GCC_UFS_CARD_GDSC 0x75004u  /* [V] lahaina.dtsi:2563-2649, BCR 0x75000 + 4. The CARD
+                                         * family, i.e. an external slot: odin's eUFS lives on the
+                                         * PHY family at 0x77004 (OG_UFS_PHY_GDSC in OdinClocks.h).
+                                         * Kept only so a probe cannot substitute it by mistake. */
 #define TB_GPU_GX_GDSC 0x3d9100cu      /* [V] lahaina.dtsi:2679-2690 */
 
 /* ---- bus pins ------------------------------------------------------------------- */

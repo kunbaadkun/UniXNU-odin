@@ -15,6 +15,10 @@ cc -std=c11 -Wall -Wextra -Werror -I "$here" -I "$geni" -o "$out/odin-touch-bus-
    "$here/OdinTouchBus.c" "$here/OdinTouchBusTests.c" "$geni/GeniSpi.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/fts-protocol-tests" \
    "$here/FtsProtocol.c" "$here/FtsProtocolTests.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-transport-tests" \
+   "$here/OdinUfsTransport.c" "$here/OdinUfsTransportTests.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-smmu-tests" \
+   "$here/OdinUfsSmmu.c" "$here/OdinUfsSmmuTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/odin-clock-tests" \
    "$here/OdinClocks.c" "$here/OdinClocksTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/otr-tests" \
@@ -28,4 +32,6 @@ run fts-protocol   "$out/fts-protocol-tests"
 run clocks         "$out/odin-clock-tests"
 run reservations   "$out/odr-tests"
 run touch-report   "$out/otr-tests"
+run ufs-transport  "$out/ufs-transport-tests"
+run ufs-smmu       "$out/ufs-smmu-tests"
 exit $status

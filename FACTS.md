@@ -283,9 +283,20 @@ firmware partition, and whether this panel needs an update at all on first bring
 ## Still required, and why nothing was invented for them
 
 
-- ~~GCC register offsets~~ closed by the clock layer above. Still missing for the UFS path: the
-  eUFS (non card) clock set, which the extraction reported as the PHY-side branch group rather
-  than `GCC_UFS_CARD_*`. Confirm which branch family `ufshc@1d84000` consumes before enabling.
+- ~~GCC register offsets~~ closed by the clock layer above; ~~the eUFS branch family~~ closed by
+  the storage family correction below, and the transport that needed it is now written.
+- **Userdata geometry** (storage): `first_lba`, `last_lba` and `lba_bytes` for the GPT entry named
+  `userdata` on *this* unit. Read it from a rooted Android shell, then convert to 4096-byte units:
+  ```sh
+  adb shell ls -l /dev/block/by-name/userdata        # which LUN partition it is
+  adb shell cat /sys/block/sda/queue/logical_block_size
+  adb shell cat /sys/block/sda/sdaN/start /sys/block/sda/sdaN/size   # 512-byte units
+  ```
+  `first_lba = start * 512 / 4096` and `last_lba = first_lba + size * 512 / 4096 - 1`. Never carry
+  another board's pair across: `userdata.py` computes the image capacity from them.
+- **Root volume UUID** (storage): `payload.adt.root_match_volume_uuid` is the APFS root volume UUID
+  of the OS image inside the selected IPSW. On macOS, attach the extracted disk image and read it
+  (`diskutil apfs list`); it is a file-derived value, so it does not need the device.
 - **Flash burn sequence**: the erase/DMA loop, and the `.ftb` image itself, which lives only on
   the vendor firmware partition.
 - **Panel orientation for touch**: no rotation property is set on this board, so it stays a
@@ -294,6 +305,14 @@ firmware partition, and whether this panel needs an update at all on first bring
 - **Modem PIL versus DXE heap**: recorded in `uefi-odin` as an open conflict.
 
 ## Verification actually run
+
+The whole host suite is one command; it builds and runs all eight files:
+
+```sh
+sh package/run-tests.sh
+# board-facts touch-bus fts-protocol clocks reservations touch-report ufs-transport ufs-smmu
+#   ... all checks passed        (exit 0)
+```
 
 ```sh
 dtc -I dts -O dtb -i ../UniXNU-sm8350-common/dts -o /tmp/board.dtb dts/odin.dts      # 0 errors
@@ -344,10 +363,68 @@ twin) at 0x77010 AXI, 0x77018 AHB, 0x7705c UNIPRO, 0x77064 ICE, 0x770cc aggregat
 sits at BCR + 4, the same relation the extraction found for the other GCC blocks. Implemented as
 `og_ufs_phy_enable()` in `package/OdinClocks.c` and covered by the clock test suite.
 
+## UFS transport and SMMU takeover, implemented and tested
+
+The reviewed contract for this subsystem is UniXNU/ShengUfs at
+`e2b32cc429e8cf1501161c1d8c517f8994ceb9b2`, whose `GccUfs.h` is an **SM8550** transcription.
+Comparing it against this board is the whole porting question here, and the answer is mixed:
+
+| Item | SM8550 (sheng) | SM8350 (odin) | carries over? |
+| --- | --- | --- | --- |
+| host window | 0x01d84000/0x3000 | 0x01d84000/0x3000 | **yes**, same controller IP |
+| power domain | GDSC 0x77004 | GDSC 0x77004 | **yes** |
+| apps SMMU base | 0x15000000 (0xd0000 mapped) | 0x15000000/0x100000 | **yes** |
+| UFS PHY window | 0x01d80000/0x2000 | 0x01d87000/0xe10 | **no** |
+| stream id | 0x60, hardcoded in the driver | 0xE0 | **no** |
+| SMMU compatible | arm,mmu-500 | qcom,qsmmu-v500 | **no** |
+| AXI / AHB / UNIPRO branch | 0x77018 / 0x77024 / 0x77068 | 0x77010 / 0x77018 / 0x7705c | **no** |
+
+`0x77018` is AXI on one generation and AHB on the other. That single coincidence is why the clock
+offsets are cited per generation instead of inherited, and why `OdinBoardTests.c` asserts that the
+SM8550 PHY address never appears in this board's header.
+
+Three layers, all host-tested:
+
+- `package/OdinUfsBoard.h` — windows, interrupt, lanes, stream id, the UFSHCI register offsets the
+  reference reads (0x00/0x08/0x20/0x24/0x30/0x34/0x38/0x50/0x54/0x58/0x60/0x78), the DMA transport
+  layout (UCD at 4096, response at +512, PRDT at +1024, data at 8192, 131072 maximum, so 32 blocks
+  per command) and the geometry gates.
+- `package/OdinUfsTransport.{h,c}` — adoption (`mask interrupts, stop the firmware's list, settle
+  translation, publish the new base, clear stale status, run, wait for `HCS` bit1`), the UTRD word
+  packing, the command/query UPIU builders, the response header checks 1-7, autosense decode, and
+  the store/log window policy that is the only path allowed to send data to the device.
+- `package/OdinUfsSmmu.{h,c}` — the SMMUv2 bypass planner with the two refusals that the SM8350
+  generation cannot live with fixed.
+
+Two properties were kept deliberately, because they are what protects the medium:
+
+1. **Quarantine instead of recovery.** A timeout or a fatal interrupt bit (`IS & 0x71880`) marks the
+   host poisoned and leaves the buffer allocated. No cancel, no reset, no retry: the controller may
+   still own that memory with the doorbell back at zero, so every later call refuses instead.
+2. **Geometry before writes.** The transport refuses a write until a window has been opened from
+   measured numbers, re-checks the range at submit time, restricts writes to LUN 0, and never lets
+   the two windows overlap. A board whose GPT has not been read cannot write at all, which is the
+   state this repository is in.
+
+### The two planner deviations, and the device evidence for them
+
+Upstream refuses (a) to look below the eight highest context banks and (b) to accept an exclusive
+mapping of our own stream onto a bank it did not choose. The sibling SM7475 port hit both on real
+hardware and records the residue as `slot=2 bank=74 smr=800000e0 s2cr=2 id2=5111`: firmware had
+already written a stream-match entry for **0xE0** — the same id odin uses — onto a bank of its own
+choosing. `OdinUfsSmmu.c` therefore keeps every refusal and every reason string, scans all banks,
+and adds `US_MODE_TAKEOVER`, which resets that bank to a clean bypass context (SCTLR, then CBAR,
+then VA64, then the AArch64 format, then the stream) only after proving no other valid stream
+points at it. `OdinUfsSmmuTests.c` reproduces that device state in a mock register file and asserts
+both the old refusal and the new six-write takeover order. It also asserts the stronger case the
+reference does *not* refuse: a translating mapping of a *different* stream on the candidate bank
+is treated as bank-busy here, which is deviation three.
+
+
 ## Board-fact artifacts written from this evidence
 
-`package/OdinTouchBoard.h`, `package/OdinDisplayBoard.h` and the host test
-`package/OdinBoardTests.c` carry the constants above with per-value verification marks and
+`package/OdinTouchBoard.h`, `package/OdinDisplayBoard.h`, `package/OdinUfsBoard.h` and the host
+test `package/OdinBoardTests.c` carry the constants above with per-value verification marks and
 guards that refuse to run while required inputs are missing.
 
 ```sh

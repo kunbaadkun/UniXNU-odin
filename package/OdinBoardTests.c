@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include "OdinTouchBoard.h"
 #include "OdinDisplayBoard.h"
+#include "OdinUfsBoard.h"
+#include "OdinClocks.h"
 
 static int failures = 0;
 static void check(int condition, const char *what) {
@@ -54,7 +56,7 @@ int main(void) {
     check(TB_GCC_BASE == 0x100000ULL && TB_GCC_SIZE == 0x1f0000ULL, "GCC window quoted");
     check(TB_SE_CFG_REG == 0x1839cu && TB_SE_RCG_REG == 0x183a0u && TB_SE_VOTE_BIT == 25u,
           "SER11 branch, RCG and vote bit quoted");
-    check(TB_UFS_GDSC == 0x75004u && TB_GPU_GX_GDSC == 0x3d9100cu, "power domain addresses quoted");
+    check(TB_GCC_UFS_CARD_GDSC == 0x75004u && TB_GPU_GX_GDSC == 0x3d9100cu, "power domain addresses quoted");
     check(TB_AXIS_X_MAX == 10800u && TB_AXIS_Y_MAX == 24000u, "odin reports a ten times panel space");
     check(TB_AXIS_SCALE * TB_PANEL_X == TB_AXIS_X_MAX && TB_AXIS_SCALE * TB_PANEL_Y == TB_AXIS_Y_MAX,
           "axis space is exactly ten times the panel geometry");
@@ -75,6 +77,27 @@ int main(void) {
     check(db_lines_for_buffers(4) == 0, "four-buffer chain refused");
 
     check(db_reported_inputs_reviewed() == 0, "display porch values still unreviewed");
+
+    /* ---- storage: the windows that carry over and the ones that must not ----------- */
+    check(UB_HOST_BASE == 0x01d84000ULL && UB_HOST_SIZE == 0x3000ULL,
+          "the UFS host window is the same address the SM8550 driver uses");
+    check(UB_PHY_BASE == 0x01d87000ULL && UB_PHY_SIZE == 0xe10ULL,
+          "but this generation's QMP PHY window is not the SM8550 one");
+    check(UB_PHY_BASE != 0x01d80000ULL, "the SM8550 PHY address must never be imported here");
+    check(UB_STREAM == 0xE0u && UB_STREAM != 0x60u,
+          "odin's UFS stream is 0xE0, not the 0x60 upstream hardcodes");
+    check(OG_UFS_PHY_GDSC != TB_GCC_UFS_CARD_GDSC, "the eUFS domain is not the card family's");
+    check(UB_DMA_BYTES == UB_DATA_OFFSET + UB_DATA_MAX && UB_MAX_BLOCKS == 32u,
+          "the transport buffer is 8192 + 131072, so 32 blocks per command");
+    check(UB_FATAL_STATUS == 0x71880u, "the fatal interrupt-status mask is quoted, not invented");
+    check(UB_R_DB != UB_R_RSR && UB_R_IS != UB_R_IE, "the two doorbell-ish registers stay distinct");
+    check(ub_transport_ready(), "the transport has every input it needs");
+    check(!ub_geometry_ready(0, 0), "geometry from another board never counts as measured");
+    check(ub_geometry_ready(0x2f6a00ULL, 0x3b037faULL), "a first and last LBA open the gate");
+    check(!ub_windows_open(0, 4), "both windows must be opened");
+    check(ub_windows_open(1024, 64), "two sized windows are enough to allow writes");
+    check(ub_tbu_index(UB_STREAM) == 0u && ub_tbu_index(0x820u) == 2u,
+          "stream-id-range blocks of 0x400 pick the TBU that owns a stream");
 
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("odin board facts: all checks passed\n");
