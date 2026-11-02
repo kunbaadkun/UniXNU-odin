@@ -321,8 +321,8 @@ component covers only type 4 and 7. Reading the vendor driver says otherwise: ev
 1120, CP_CONTEXT_SWITCH_YIELD at 1133, CP_SET_MARKER at 1255), and the encodings in
 `adreno_pm4types.h:176-203` are:
 
-- type 3: `CP_TYPE3_PKT | ((count-1) << 16) | ((opcode & 0xFF) << 8)`, with reserved bits `[7:0]`...
-  checked by `pkt_is_type3` as `(pkt & 0x80FE) == 0`;
+- type 3: `CP_TYPE3_PKT | ((count-1) << 16) | ((opcode & 0xFF) << 8)`, and the driver's own
+  `pkt_is_type3` requires the reserved bits `[7:1]` and bit 15 to be zero (`pkt & 0x80FE == 0`);
 - type 4: an 18-bit register index plus `count` and **odd parity** bits;
 - type 7 (what a6xx uses): `count` in bits[14:0] with `parity(count)` at bit 15, `opcode` in
   bits[22:16] with `parity(opcode)` at bit 23.
