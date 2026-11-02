@@ -1,0 +1,8 @@
+[[source]]
+name = "sm8350"
+kind = "soc"
+# Created by this port at ../UniXNU-sm8350-common. Replace with the published owner and a
+# reviewed 40-character commit once the SoC repository is pushed; keep local development on
+# the ignored local.toml override instead of committing a path.
+git = "https://github.com/UniXNU/UniXNU-sm8350-common"
+commit = "REQUIRED_SOC_COMMIT"

@@ -1,0 +1,12 @@
+# Required firmware inputs: relative path | source | SHA-256 | consumer
+#
+# Populate from the stock huanxian firmware package once FACTS.md records the confirmed
+# partition set. Nothing extracted may be committed to a repository.
+
+# aop.mdt/.b0/.b1 | stock aop partition | REQUIRED | firmware bring-up
+# tz.mbn | stock tz partition | REQUIRED | secure world
+# hyp.mbn | stock hyp partition | REQUIRED | hypervisor
+# gpu zap (a6xx zap.b0/b1/b2 + gmu.elf) | stock vendor partition | REQUIRED | GPU driver
+# adsp.mdt + audio libraries | stock adsp partition | REQUIRED | DSP, audio
+# wifi firmware (name depends on the identified chip) | stock vendor partition | REQUIRED | Wi-Fi
+# touch firmware (only if the controller needs a RAM download) | stock vendor partition | REQUIRED | input
