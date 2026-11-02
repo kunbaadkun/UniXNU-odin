@@ -488,6 +488,43 @@ cp -R ../UniXNU-odin ../UniXNU-odin-probe                               # scratc
 # == check done: 60 patches, configuration odin_defconfig, OS ipados-17.7.11-21H461
 ```
 
+## GPU power and clock observation, staged and gated
+
+`package/OdinGpuPowerBoard.{h,c}` follows the SM8550 port's `GpuPowerBoard.h` pattern - staged,
+read-only, each stage running only if the previous one showed its prerequisite on - because reading
+a graphics block whose clock or rail is off does not return an error on this hardware, it can hang
+the bus and reset the machine. The tests assert the negative property directly: with the GCC AHB
+branch off, the number of reads issued to GPUCC, the Adreno SMMU and the graphics window is zero.
+
+Stages: GCC AHB branch -> CX domain (then its GMU and SMMU-vote branches) -> GX domain (then its
+GMU branch) -> `RBBM_STATUS`, only with GX up -> the SMMU's identity, last fault and the gfx
+stream's own mapping, scanned only inside global space 0 (the SMR and S2CR arrays), which is where
+the SM8550 probe found its abort on the first group-1 read.
+
+Offsets are SM8350's own, from `gpucc-lahaina.c` and the device tree, and the SM8550 comparison is
+the reason this file exists rather than being a copy:
+
+| register | SM8550 | SM8350 |
+| --- | --- | --- |
+| `gpu_cc_ahb` | 0x911c | **0x1078** |
+| `gpu_cc_cx_gmu` | 0x913c | **0x1098** |
+| `hlos1_vote_gpu_smmu` | 0x7000 | **0x5000** |
+| CX / GX GDSC | 0x9108 / 0x905c, in the clock driver | **0x106c / 0x100c, and not in the clock driver at all** |
+| GCC `gpu_cfg_ahb` | 0x71004 | 0x71004 (the one that carries over) |
+
+The GDSC row is a structural difference, not a numeric one: `gpucc-lahaina.c` declares no
+`struct gdsc` at all, because on SM8350 the power domains are `qcom,gdsc` nodes in the device tree
+with absolute addresses (0x3d9106c, 0x3d9100c) - which is what `dts/sm8350.dtsi` already carries.
+
+Also deliberately absent: the GPU source-clock **vote** word. The SM8550 port interprets bits 15
+and 16 of GCC+0x52000; this port has no verified assignment for SM8350, and a bit read through the
+wrong mask looks exactly like one read through the right one, so the page is not even mapped here.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/gpub-tests package/OdinGpuPowerBoard.c package/OdinGpuPowerBoardTests.c
+gpu-power-board: all checks passed   # thirteen suites: sh package/run-tests.sh
+```
+
 
 ## Still required, and why nothing was invented for them
 
