@@ -46,7 +46,7 @@ findings = ["Collect the first cpu and interrupts observation, its cause when es
 completion = ["Every enabled CPU reaches its entry checkpoint and timer/IPI handling works on each enabled CPU."]
 limits = ["Hardware inputs and implementation are pending for this example board."]
 next_action = ["Inventory the required cpu and interrupts inputs before implementation."]
-evidence = [,
+evidence = [
     { kind = "host", reference = "package/OdinClocks.c", command = "cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-clock-tests package/OdinClocks.c package/OdinClocksTests.c && /tmp/odin-clock-tests", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "GCC clock layer implemented and tested: SE11 branch 0x1839c with vote bit 25, RCG 0x183a0, CFG/M/N/D matching the vendor values for the same table entries, the 2h-1 pre divider, CEIL rate rounding from 7 MHz to 7372800, timeout reporting and refusal of hardware-owned GDSCs" }
     ]
 
