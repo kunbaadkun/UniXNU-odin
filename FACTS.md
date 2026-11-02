@@ -219,6 +219,53 @@ scripts/make-adt.py --dtb /tmp/board.dtb --os-profile profiles/os/ipados-17.7.11
 python3 scripts/porting-record.py check --device ../UniXNU-odin                       # 13 areas
 ```
 
+## Board-fact artifacts written from this evidence
+
+`package/OdinTouchBoard.h`, `package/OdinDisplayBoard.h` and the host test
+`package/OdinBoardTests.c` carry the constants above with per-value verification marks and
+guards that refuse to run while required inputs are missing.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-board-tests package/OdinBoardTests.c && /tmp/odin-board-tests
+# odin board facts: all checks passed
+```
+
+Verified first-hand by this port (read out of the vendor files, quoted with line numbers):
+panel 1080x2400 with full 60 Hz porch set and the DSC block (`display/dsi-panel-k8-42-02-0a-dsc-cmd.dtsi`,
+1901 lines), splash 0xea600000/0x2300000 (`lahaina.dtsi:484-487`), TLMM base **0xf000000**
+(`lahaina.dtsi:2124`, *not* the SM8550 0xf100000), ipcc 0x408000 (`:2135`), debug UART
+0x98c000 from the vendor `bootargs` earlycon (`:37`), SE11 SPI 0xa8c000/0x4000 with
+GIC_SPI 356, clock names and GPI DMA (`lahaina-qupv3.dtsi:570-589`), wrapper qupv3_1
+@0xac0000 (`:420`), ufshc windows (`lahaina.dtsi:3038-3059`), Adreno chipid 0x06060000 and
+GMU (`lahaina-gpu.dtsi`), touch GPIOs 22/23 with 2 mA drive (`odin-pinctrl.dtsi:202-226`).
+
+Reported by the extraction pass but **not yet reproduced line by line** by this port, and
+therefore marked `[R]` in the headers: the SDE/DSI controller windows
+(`display/lahaina-sde-common.dtsi`), the 90/120 Hz porch values, the backlight range and TE
+gpio, `apps_smmu`/`kgsl_smmu` details, the PCIe window list and the QCA6490 supply/GPIO
+table. Two files were fetched truncated during this work (`lahaina-qupv3.dtsi` came down as
+53 lines before the correct 1079-line read), which is why nothing is promoted from `[R]`
+without a direct read.
+
+## Transport decision for input, from the arm-io constraint
+
+The kernel cannot be handed SE11 SPI 0xa8c000, the debug UART 0x98c000 or ipcc 0x408000
+through `/arm-io`, because the window base aligns down to 16 MiB and must stay non-zero.
+The reference port already solves this shape of problem: `ShengNovatekTouch` builds at stage
+`embedded` (firmware side) while `ShengHidInput` (kernel side) only consumes a coherent
+contact frame through an IOHIDDevice. So for odin:
+
+- the **FocalTech protocol runs in `uefi-odin`**, which owns the GENI SE directly;
+- a kernel-side HID front-end consumes the frame buffer the firmware fills;
+- the catalog has no FocalTech component at all, so `FtsProtocol` (identification, firmware
+  download, frame read) is new work in both stages, and `ShengNovatekTouch` cannot be reused
+  beyond its transport-callback contract.
+
+Remaining required inputs for the touch path: the four SPI pin numbers from the
+`qupv3_se11_spi_active` group, the SM8350 GCC base with its vote/halt offsets for
+`GCC_QUPV3_WRAP1_S3_CLK` and the two AHB clocks, the sensor matrix geometry decoded from the
+`fts,*` filter arrays, and the TLMM register layout for this generation.
+
 ## Decisions recorded
 
 - First OS target is `ipados-17.7.11-21H461`, the only profile every needed component lists
