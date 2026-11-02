@@ -50,6 +50,30 @@ static void mock_preload(uint32_t offset, uint32_t value) {
     if (v != NULL) *v = value;
 }
 
+static int is_branch_cfg(uint32_t offset) {
+    static const uint32_t known[] = { OG_SE11_CFG, OG_QUP1_M_AHB_CFG, OG_QUP1_S_AHB_CFG,
+        OG_QUP1_CORE_CFG, OG_QUP1_CORE_2X_CFG, OG_UFS_AXI_CFG, OG_UFS_PHY_AHB_CFG,
+        OG_UFS_PHY_AXI_CFG, OG_UFS_PHY_AGGRE_CFG, OG_UFS_PHY_UNIPRO_CFG, OG_UFS_PHY_ICE_CFG,
+        OG_UFS_PHY_TX_SYM_CFG, OG_UFS_PHY_RX_SYM0_CFG, OG_UFS_PHY_RX_SYM1_CFG };
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++) {
+        if (known[i] == offset) return 1;
+    }
+    return 0;
+}
+
+static int is_rcg_cmd(uint32_t offset) {
+    static const uint32_t bases[] = { OG_SE11_RCG, OG_UFS_PHY_AXI_RCG, OG_UFS_PHY_ICE_RCG,
+                                      OG_UFS_PHY_UNIPRO_RCG };
+    for (unsigned i = 0; i < sizeof bases / sizeof bases[0]; i++) {
+        if (offset == bases[i] + OG_RCG_CMD_OFF) return 1;
+    }
+    return 0;
+}
+
+static int is_gdsc(uint32_t offset) {
+    return offset == OG_UFS_CARD_GDSC || offset == OG_UFS_PHY_GDSC;
+}
+
 static uint32_t mock_rd(void *ctx, uint32_t offset) {
     uint32_t *v = NULL;
     (void)ctx;
@@ -58,13 +82,11 @@ static uint32_t mock_rd(void *ctx, uint32_t offset) {
             if (g_map[i].offset == offset) {
                 v = &g_map[i].value;
                 /* The update bit clears itself the next time it is read. */
-                if (offset == OG_SE11_RCG + OG_RCG_CMD_OFF && !g_stuck_update) {
+                if (is_rcg_cmd(offset) && !g_stuck_update) {
                     *v &= ~OG_RCG_CMD_UPDATE;
                 }
                 /* A branch reports "not halted" after it has been enabled. */
-                if (!g_branch_stays_off && (offset == OG_SE11_CFG || offset == OG_QUP1_M_AHB_CFG ||
-                    offset == OG_QUP1_S_AHB_CFG || offset == OG_QUP1_CORE_CFG ||
-                    offset == OG_QUP1_CORE_2X_CFG || offset == OG_UFS_AXI_CFG)) {
+                if (!g_branch_stays_off && is_branch_cfg(offset)) {
                     if ((*v & 1u) != 0u) *v &= ~OG_BRANCH_CLK_OFF;
                 }
                 break;
@@ -82,14 +104,12 @@ static void mock_wr(void *ctx, uint32_t offset, uint32_t value) {
         g_writes[g_write_count].value = value;
         g_write_count++;
     }
-    if (v != NULL && g_branch_stays_off &&
-        (offset == OG_SE11_CFG || offset == OG_QUP1_M_AHB_CFG || offset == OG_QUP1_S_AHB_CFG ||
-         offset == OG_QUP1_CORE_CFG || offset == OG_QUP1_CORE_2X_CFG || offset == OG_UFS_AXI_CFG)) {
+    if (v != NULL && g_branch_stays_off && is_branch_cfg(offset)) {
         value |= OG_BRANCH_CLK_OFF;   /* the branch never comes out of halt */
     }
     if (v != NULL) {
         /* A GDSC reports power on as soon as the collapse bit is clear. */
-        if (offset == OG_UFS_CARD_GDSC && (value & OG_GDSCR_SW_COLLAPSE) == 0u &&
+        if (is_gdsc(offset) && (value & OG_GDSCR_SW_COLLAPSE) == 0u &&
             (value & OG_GDSCR_HW_CONTROL) == 0u && !g_gdsc_stays_off) {
             value |= OG_GDSCR_PWR_ON;
         }
@@ -251,6 +271,49 @@ int main(void) {
           OG_SE11_RCG == OG_QUP1_SER_RCG(3), "SER block arithmetic reproduces the cited offsets");
     check(OG_UFS_CARD_GDSC == OG_UFS_CARD_BCR + 4u, "GDSC sits four bytes above its BCR");
     check(OG_GPU_GX_GDSC == OG_GPU_CC_BASE + 0x100cu, "GPU GX domain is GPU_CC relative");
+
+    /* 8. The board's eUFS clock tree: the PHY family, not the card family. */
+    {
+        mock_reset();
+        check(og_ufs_phy_enable(&g_io, 300000000u) == OG_OK, "UFS PHY tree enables");
+        check(write_seen(OG_UFS_PHY_GDSC, 0u), "PHY power domain collapse bit cleared");
+        check(OG_UFS_PHY_GDSC == OG_UFS_PHY_BCR + 4u, "PHY domain sits four bytes above its BCR");
+        check(OG_UFS_PHY_AXI_CFG != OG_UFS_CARD_BCR + 0x10u, "PHY family offsets differ from card");
+        check(write_seen(OG_UFS_PHY_AXI_RCG + OG_RCG_CFG_OFF, 0x100103u), "AXI RCG at 300 MHz");
+        {
+            unsigned m_written = 0;
+            for (unsigned i = 0; i < g_write_count; i++) {
+                if (g_writes[i].offset == OG_UFS_PHY_AXI_RCG + OG_RCG_M_OFF) m_written = 1;
+            }
+            check(!m_written, "UFS entries carry m = n = 0 so M is never written");
+        }
+        /* ICE and UNIPRO were built with mnd_width 0, so M/N/D must stay untouched. */
+        {
+            unsigned ice_m = 0, uni_m = 0;
+            for (unsigned i = 0; i < g_write_count; i++) {
+                if (g_writes[i].offset == OG_UFS_PHY_ICE_RCG + OG_RCG_M_OFF) ice_m = 1;
+                if (g_writes[i].offset == OG_UFS_PHY_UNIPRO_RCG + OG_RCG_M_OFF) uni_m = 1;
+            }
+            check(!ice_m && !uni_m, "mnd_width 0 RCGs never write M/N/D");
+        }
+        check(write_seen(OG_UFS_PHY_UNIPRO_RCG + OG_RCG_CFG_OFF, 0x100103u), "UNIPRO at 300 MHz");
+        check(write_seen(OG_UFS_PHY_ICE_RCG + OG_RCG_CFG_OFF, 0x100103u), "ICE at 300 MHz");
+        {
+            const uint32_t cfgs[8] = { OG_UFS_PHY_AHB_CFG, OG_UFS_PHY_AXI_CFG, OG_UFS_PHY_AGGRE_CFG,
+                                       OG_UFS_PHY_UNIPRO_CFG, OG_UFS_PHY_ICE_CFG, OG_UFS_PHY_TX_SYM_CFG,
+                                       OG_UFS_PHY_RX_SYM0_CFG, OG_UFS_PHY_RX_SYM1_CFG };
+            for (unsigned i = 0; i < 8; i++) {
+                check(write_seen(cfgs[i], 1u), "branch gate enabled");
+            }
+            check((mock_rd(NULL, OG_UFS_PHY_ICE_CFG) & OG_BRANCH_FORCE_MEM) != 0u,
+                  "ICE forced-memory bit set by the final write");
+            check((mock_rd(NULL, OG_UFS_PHY_ICE_CFG) & 1u) != 0u,
+                  "that write kept the gate bit set");
+        }
+        check(og_ufs_phy_enable(&g_io, 500000000u) == OG_ERR_NOSUCHRATE,
+              "a rate above the UFS table is refused");
+        check(og_ufs_phy_enable(&g_io, 0u) == OG_ERR_PARAM, "zero rate refused");
+    }
 
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("odin clocks: all checks passed\n");

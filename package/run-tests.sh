@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build and run every host suite in this package. Requires a C11 compiler and a UniXNU
+# checkout next to this repository for the GENI SPI component sources.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+geni="$root/UniXNU/drivers/QcomGeniSpi"
+out=${TMPDIR:-/tmp}
+status=0
+
+run() { name=$1; shift; printf '%-22s ' "$name"; if "$@"; then :; else status=1; printf 'FAILED\n'; fi; }
+
+cc -std=c11 -Wall -Wextra -Werror -o "$out/odin-board-tests" "$here/OdinBoardTests.c"
+cc -std=c11 -Wall -Wextra -Werror -I "$here" -I "$geni" -o "$out/odin-touch-bus-tests" \
+   "$here/OdinTouchBus.c" "$here/OdinTouchBusTests.c" "$geni/GeniSpi.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/fts-protocol-tests" \
+   "$here/FtsProtocol.c" "$here/FtsProtocolTests.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/odin-clock-tests" \
+   "$here/OdinClocks.c" "$here/OdinClocksTests.c"
+cc -std=c11 -Wall -Wextra -Werror -include stdio.h -include string.h -o "$out/odr-tests" \
+   "$here/OdinReservations.c" "$here/OdinReservationsTests.c"
+
+run board-facts    "$out/odin-board-tests"
+run touch-bus      "$out/odin-touch-bus-tests"
+run fts-protocol   "$out/fts-protocol-tests"
+run clocks         "$out/odin-clock-tests"
+run reservations   "$out/odr-tests"
+exit $status

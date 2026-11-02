@@ -178,3 +178,69 @@ int og_se11_enable(struct og_io *io, uint32_t requested_hz, int double_oversampl
     }
     return og_vote_enable(io, OG_VOTE_52008, OG_SE11_VOTE_BIT, OG_SE11_CFG);
 }
+
+static int og_ufs_lookup(uint32_t hz, const struct og_rate **out) {
+    return og_rate_lookup(og_ufs_axi_rates, sizeof og_ufs_axi_rates / sizeof og_ufs_axi_rates[0],
+                          hz, out);
+}
+
+static int og_ufs_ice_lookup(uint32_t hz, const struct og_rate **out) {
+    return og_rate_lookup(og_ufs_ice_rates, sizeof og_ufs_ice_rates / sizeof og_ufs_ice_rates[0],
+                          hz, out);
+}
+
+int og_ufs_phy_enable(struct og_io *io, uint32_t target_hz) {
+    const struct og_rate *axi, *ice;
+    int ret;
+
+    if (io == NULL || target_hz == 0u) {
+        return OG_ERR_PARAM;
+    }
+    if ((ret = og_ufs_lookup(target_hz, &axi)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_ufs_ice_lookup(axi->hz, &ice)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_gdsc_enable(io, OG_UFS_PHY_GDSC, OG_GDSC_TIMEOUT_US)) != OG_OK) {
+        return ret;
+    }
+    /* Bus fabric first, then the controller clocks, as the host driver's ordering expects. */
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_AHB_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_rcg_set_rate(io, OG_UFS_PHY_AXI_RCG, axi, 1)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_AXI_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_AGGRE_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_rcg_set_rate(io, OG_UFS_PHY_UNIPRO_RCG, ice, 1)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_UNIPRO_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_rcg_set_rate(io, OG_UFS_PHY_ICE_RCG, ice, 1)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_ICE_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_TX_SYM_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_RX_SYM0_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    if ((ret = og_enable_branch(io, OG_UFS_PHY_RX_SYM1_CFG, 1u << 0)) != OG_OK) {
+        return ret;
+    }
+    /* [V] the GCC probe sets FORCE_MEM_CORE_ON in the ICE branch register alongside the gate. */
+    io->wr(io->ctx, OG_UFS_PHY_ICE_CFG,
+           io->rd(io->ctx, OG_UFS_PHY_ICE_CFG) | OG_BRANCH_FORCE_MEM);
+    return OG_OK;
+}

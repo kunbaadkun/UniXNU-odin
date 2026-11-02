@@ -167,6 +167,35 @@ static const struct og_rate og_ufs_axi_rates[] = {
                                          * domain-addr 0x3d9158c */
 #define OG_GPU_GMU_RCG       (OG_GPU_CC_BASE + 0x1120u) /* [V] gpucc-lahaina.c:175-176 */
 
+/* ---- UFS PHY (the board's eUFS; NOT the card family) ---------------------------
+ * [V] lahaina.dtsi:3038-3080 ufshc@1d84000 requests GCC_UFS_PHY_* clocks with
+ *     freq-table-hz 75000000/300000000, phys = <&ufsphy_mem>. The card family
+ *     (0x75xxx) belongs to an external slot and must not be used here.
+ * [V] gcc-lahaina.c: these branches use the self-contained form, enable_reg == halt_reg
+ *     with BIT(0) (and BIT(1) for the hardware-controlled twin), not the shared 0x52008
+ *     vote word that the QUPv3 branches use. */
+#define OG_UFS_PHY_BCR        0x77000u   /* [V] gcc-lahaina.c:4274 reset map */
+#define OG_UFS_PHY_GDSC       0x77004u   /* [V] BCR + 4, matching the observed pattern */
+#define OG_UFS_PHY_AXI_CFG    0x77010u   /* [V] :3508-3519 */
+#define OG_UFS_PHY_AHB_CFG    0x77018u   /* [V] :3494-3500 */
+#define OG_UFS_PHY_TX_SYM_CFG 0x7701cu    /* [V] :3665-3673 */
+#define OG_UFS_PHY_RX_SYM0_CFG 0x77020u  /* [V] :3629-3637 */
+#define OG_UFS_PHY_AXI_RCG    0x77024u   /* [V] :1532, mnd_width 8 */
+#define OG_UFS_PHY_ICE_CFG    0x77064u   /* [V] :3320-3326 region for the phy family */
+#define OG_UFS_PHY_ICE_RCG    0x7706cu    /* [V] :1455 region, mnd_width 0 */
+#define OG_UFS_PHY_UNIPRO_RCG 0x77084u    /* [V] :1606, mnd_width 0 */
+#define OG_UFS_PHY_UNIPRO_CFG 0x7705cu    /* [V] :3683-3689 */
+#define OG_UFS_PHY_RX_SYM1_CFG 0x770b8u   /* [V] :3647-3655 */
+#define OG_UFS_PHY_AGGRE_CFG  0x770ccu    /* [V] :1894-1904 */
+#define OG_BRANCH_FORCE_MEM   (1u << 14)   /* [V] probe writes it into the ICE branch CFG */
+
+/* [V] ftbl_gcc_ufs_card_ice_core_clk_src, reused by the phy family's ICE and UNIPRO RCGs. */
+static const struct og_rate og_ufs_ice_rates[] = {
+    {  75000000u, OG_SRC_GPLL0_EVEN,  7u, 0u, 0u, 0u },
+    { 150000000u, OG_SRC_GPLL0_MAIN,  7u, 0u, 0u, 0u },
+    { 300000000u, OG_SRC_GPLL0_MAIN,  3u, 0u, 0u, 0u },
+};
+
 /* ---- register interface ------------------------------------------------------- */
 struct og_io {
     void *ctx;
@@ -206,5 +235,10 @@ int og_reset_pulse(struct og_io *io, uint32_t bcr, unsigned bit);
  * The vendor selects 7372800 Hz for a 7 MHz request (CEIL policy), or 14745600 Hz when the
  * controller runs double oversampling; pass the rate you want and the table lookup rounds up. */
 int og_se11_enable(struct og_io *io, uint32_t requested_hz, int double_oversampling);
+
+/* Power up the board's eUFS clock tree: the PHY power domain, then the AHB, AXI, aggregate,
+ * UNIPRO, ICE and lane-symbol branches. target_hz picks the shared AXI/ICE rate (75 or 300 MHz
+ * are what the device tree asks for). Returns the first failure. */
+int og_ufs_phy_enable(struct og_io *io, uint32_t target_hz);
 
 #endif /* ODIN_CLOCKS_H */

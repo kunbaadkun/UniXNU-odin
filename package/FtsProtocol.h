@@ -208,4 +208,36 @@ int fts_crc8(const uint8_t *data, size_t size, uint8_t *out);
  * [V] fts.c:3896-3921. */
 int fts_decode_point(const uint8_t *event, struct fts_touch *out);
 
+/* ---- flash burn path ----------------------------------------------------------
+ * The ten steps of flash_burn in ftsFlash.c:1016-1197, split so each byte sequence is
+ * testable on its own. Every frame below is the vendor's literal command array. */
+#define FTS_FLASH_RETRY_COUNT   200u   /* [V] ftsFlash.h:37-41 */
+#define FTS_FLASH_WAIT_MS        50u   /* [V] same, so 200 x 50 ms = 10 s */
+#define FTS_FLASH_PAGE_BITS       48u  /* [V] SALIXP has 48 pages; page 31 is bit 0 of word 3?
+                                        * The vendor writes a six-byte mask, so 48 bits: word 0
+                                        * covers pages 0..23 with the 0xFF pattern below. */
+#define FTS_FLASH_STAGE_ADDR  FTS_DMA_STAGING_ADDR   /* [V] fillFlash stages at 0x00100000 */
+
+/* Hold the M3 core, then re-apply the SPI4 remux. [V] ftsFlash.c:260-343. */
+int fts_hold_m3(struct fts_bus *bus);
+/* Unlock the flash and the erase path. [V] the pairs FTS_FLASH_UNLOCK_A/B and erase unlock. */
+int fts_flash_unlock(struct fts_bus *bus);
+int fts_flash_erase_unlock(struct fts_bus *bus);
+/* UVLO and automatic power down, written before erasing. [V] cmd and cmd1 in step 3. */
+int fts_flash_power_guards(struct fts_bus *bus);
+/* Set the erase page mask. `mask` is six bytes as the vendor writes them. */
+int fts_flash_set_page_mask(struct fts_bus *bus, const uint8_t mask[6]);
+/* Erase one page: the three writes in the SALIXP branch. [V] ftsFlash.c:702-736. */
+int fts_flash_erase_page(struct fts_bus *bus, const uint8_t mask[6]);
+/* Poll the flash busy register until it reports ready. [V] wait_for_flash_ready, 200 x 50 ms. */
+int fts_flash_wait_ready(struct fts_bus *bus, uint32_t status_reg);
+/* Stage one DMA chunk of the image at the staging address. [V] fillFlash, 32 bytes per write. */
+int fts_flash_stage(struct fts_bus *bus, uint32_t address_words, const uint8_t *data, size_t len);
+/* Program the DMA transfer of `byte_count` bytes and start it. [V] the 0x72 config frame with
+ * word count encoded as byte_count / 4 - 1, and the 0x6B start frame ending in 0xC0. */
+int fts_flash_program(struct fts_bus *bus, uint32_t target_words, uint32_t byte_count);
+/* The whole sequence for one section, in the vendor's order. */
+int fts_flash_burn_section(struct fts_bus *bus, const uint8_t *image, size_t size,
+                           uint32_t target_words, const uint8_t erase_mask[6]);
+
 #endif /* FTS_PROTOCOL_H */

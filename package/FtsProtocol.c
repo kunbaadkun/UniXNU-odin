@@ -339,3 +339,179 @@ int fts_decode_point(const uint8_t *event, struct fts_touch *out) {
     if (out->y >= FTS_AXIS_Y_MAX) { out->y = FTS_AXIS_Y_MAX - 1u; }
     return FTS_OK;
 }
+
+/* ---- flash burn path. Frames are the vendor literals; see FtsProtocol.h. ------- */
+
+static int fts_hw_write_bytes(struct fts_bus *bus, uint32_t address, const uint8_t *data, size_t len) {
+    return fts_write_hw_reg(bus, address, data, len);
+}
+
+int fts_hold_m3(struct fts_bus *bus) {
+    const uint8_t hold = FTS_SYSTEM_RESET_HOLD_M3;
+    int ret = fts_hw_write_bytes(bus, FTS_REG_SYSTEM_RESET, &hold, 1);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    return fts_spi4_mode_set(bus);            /* [V] the vendor re-applies the remux here */
+}
+
+int fts_flash_unlock(struct fts_bus *bus) {
+    int ret = fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x25, 0x20 }, 6, 0);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    return fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x6B, 0x00 }, 6, 0);
+}
+
+int fts_flash_erase_unlock(struct fts_bus *bus) {
+    return fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0xDE, 0x03 }, 6, 0);
+}
+
+int fts_flash_power_guards(struct fts_bus *bus) {
+    int ret = fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x1B, 0x66 }, 6, 0);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    return fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x68, 0x13 }, 6, 0);
+}
+
+int fts_flash_set_page_mask(struct fts_bus *bus, const uint8_t mask[6]) {
+    uint8_t frame[11];
+    if (mask == NULL) {
+        return FTS_ERR_PARAM;
+    }
+    /* [V] cmd2 in the SALIXP erase: address bytes 0x20 0x00 0x01 0x28 then six mask bytes. */
+    frame[0] = FTS_CMD_HW_REG_W;
+    frame[1] = 0x20; frame[2] = 0x00; frame[3] = 0x01; frame[4] = 0x28;
+    for (int i = 0; i < 6; i++) {
+        frame[5 + i] = mask[i];
+    }
+    return fts_send(bus, frame, sizeof frame, 0);
+}
+
+int fts_flash_erase_page(struct fts_bus *bus, const uint8_t mask[6]) {
+    int ret;
+    /* [V] three writes: start the erase, set the page mask, then trigger with 0xFF 0x1C 0x90. */
+    ret = fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00,
+                                           FTS_FLASH_ERASE_CODE0, FTS_FLASH_ERASE_START }, 6, 0);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    ret = fts_flash_set_page_mask(bus, mask);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    return fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00,
+                                           FTS_FLASH_ERASE_CODE0 + 1, 0x00, 0xFF, 0x1C, 0x90 }, 9, 0);
+}
+
+int fts_flash_wait_ready(struct fts_bus *bus, uint32_t status_reg) {
+    uint8_t status[2];
+    /* [V] wait_for_flash_ready: the register pair is read and the device is busy while
+     * byte 1 has bit 7 set; 200 attempts at 50 ms. */
+    for (unsigned attempt = 0; attempt < FTS_FLASH_RETRY_COUNT; attempt++) {
+        if (fts_read_hw_reg(bus, status_reg, status, sizeof status) != FTS_OK) {
+            return FTS_ERR_BUS;
+        }
+        if ((status[1] & (1u << FTS_FLASH_READY_SHIFT)) == 0u) {
+            return FTS_OK;
+        }
+        if (bus->delay_ms != NULL) {
+            bus->delay_ms(bus->ctx, FTS_FLASH_WAIT_MS);
+        }
+    }
+    return FTS_ERR_TIMEOUT;
+}
+
+int fts_flash_stage(struct fts_bus *bus, uint32_t address_words, const uint8_t *data, size_t len) {
+    uint8_t frame[5 + FTS_DMA_CHUNK];
+    size_t done = 0;
+
+    if (data == NULL || len == 0u || len > FTS_DMA_CHUNK || (len % 4u) != 0u) {
+        return FTS_ERR_PARAM;
+    }
+    /* [V] fillFlash writes {0xFA, addr>>24, addr>>16, addr>>8, addr, data...} in 32 byte units. */
+    frame[0] = FTS_CMD_HW_REG_W;
+    frame[1] = (uint8_t)(address_words >> 24);
+    frame[2] = (uint8_t)(address_words >> 16);
+    frame[3] = (uint8_t)(address_words >> 8);
+    frame[4] = (uint8_t)address_words;
+    for (size_t i = 0; i < len; i++) {
+        frame[5 + i] = data[i];
+    }
+    (void)done;
+    return fts_send(bus, frame, 5u + len, 0);
+}
+
+int fts_flash_program(struct fts_bus *bus, uint32_t target_words, uint32_t byte_count) {
+    uint32_t words;
+    uint8_t config[12];
+    int ret;
+
+    if (byte_count == 0u || (byte_count % 4u) != 0u) {
+        return FTS_ERR_PARAM;
+    }
+    words = byte_count / 4u - 1u;                  /* [V] byteBlock / 4 - 1 */
+    /* [V] the DMA config frame: 0xFA, 0x20 0x00 0x00 0x72, then 0x00 0x00, address low/high,
+     * word count low/high, 0x00. */
+    config[0] = FTS_CMD_HW_REG_W;
+    config[1] = 0x20; config[2] = 0x00; config[3] = 0x00; config[4] = FTS_FLASH_DMA_CONFIG;
+    config[5] = 0x00; config[6] = 0x00;
+    config[7] = (uint8_t)(target_words & 0xFFu);
+    config[8] = (uint8_t)((target_words >> 8) & 0xFFu);
+    config[9] = (uint8_t)(words & 0xFFu);
+    config[10] = (uint8_t)((words >> 8) & 0xFFu);
+    config[11] = 0x00;
+    ret = fts_send(bus, config, sizeof config, 0);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    /* [V] the start frame ends with FLASH_DMA_CODE1. */
+    return fts_send(bus, (const uint8_t[]){ FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x6B, 0x00,
+                                            0xFF, 0x1C, 0x10, 0x00, 0x00, FTS_FLASH_DMA_CODE1 },
+                    12, 0);
+}
+
+int fts_flash_burn_section(struct fts_bus *bus, const uint8_t *image, size_t size,
+                           uint32_t target_words, const uint8_t erase_mask[6]) {
+    size_t done = 0;
+    int ret;
+
+    if (bus == NULL || image == NULL || size == 0u || (size % 4u) != 0u || erase_mask == NULL) {
+        return FTS_ERR_PARAM;
+    }
+    ret = fts_flash_erase_page(bus, erase_mask);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    ret = fts_flash_wait_ready(bus, FTS_FLASH_ERASE_CODE0);
+    if (ret != FTS_OK) {
+        return ret;
+    }
+    while (done < size) {
+        size_t chunk = size - done;
+        uint32_t stage_words = FTS_DMA_STAGING_ADDR / 4u + (uint32_t)(done / 4u);
+        if (chunk > FTS_DMA_CHUNK) {
+            chunk = FTS_DMA_CHUNK;
+            /* keep the loop going by staging a whole number of DMA blocks */
+            chunk = FTS_FLASH_PAGE_SIZE < chunk ? chunk : FTS_DMA_CHUNK;
+        }
+        if (chunk > FTS_FLASH_PAGE_SIZE) {
+            chunk = FTS_FLASH_PAGE_SIZE;
+        }
+        ret = fts_flash_stage(bus, stage_words, image + done, chunk);
+        if (ret != FTS_OK) {
+            return ret;
+        }
+        ret = fts_flash_program(bus, target_words + (uint32_t)(done / 4u), (uint32_t)chunk);
+        if (ret != FTS_OK) {
+            return ret;
+        }
+        ret = fts_flash_wait_ready(bus, FTS_FLASH_DMA_REG);
+        if (ret != FTS_OK) {
+            return ret;
+        }
+        done += chunk;
+    }
+    return FTS_OK;
+}

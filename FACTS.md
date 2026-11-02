@@ -270,11 +270,15 @@ cc -std=c11 -Wall -Wextra -Werror -o /tmp/fts-protocol-tests package/FtsProtocol
 fts protocol: all checks passed    # 30+ assertions on exact byte frames, refusals and limits
 ```
 
-Not implemented yet: the flash burn sequence (`fillFlash`, page erase masks, DMA config/start and
-`wait_for_flash_ready` polling) — the constants and the exact command bytes are recorded in
-`FtsProtocol.h` for it, but the loop itself is task #10. Also open: whether this panel needs the
-firmware update at all on first bring-up, since the `.ftb` blob itself comes from the vendor
-firmware partition and is not in any repository.
+Implemented since, in the same file, as the ten-step burn path: `fts_hold_m3`, `fts_flash_unlock`,
+`fts_flash_erase_unlock`, `fts_flash_power_guards`, `fts_flash_set_page_mask`,
+`fts_flash_erase_page`, `fts_flash_wait_ready` (200 × 50 ms on the busy bit of the status pair),
+`fts_flash_stage` (32-byte DMA chunks at the staging address), `fts_flash_program` (word count
+encoded as `bytes/4 - 1`) and `fts_flash_burn_section` wiring them in the vendor's order. Every
+frame is asserted byte for byte by `package/FtsProtocolTests.c`.
+
+Still open on the firmware-update path: the `.ftb` image itself, which lives only on the vendor
+firmware partition, and whether this panel needs an update at all on first bring-up.
 
 ## Still required, and why nothing was invented for them
 
@@ -327,6 +331,18 @@ engine instead of refusing, which the bus tests confirm.
 cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-clock-tests package/OdinClocks.c package/OdinClocksTests.c
 odin clocks: all checks passed        # rate rounding, encodings, sequence order, timeouts, HW-owned domain refusal
 ```
+
+## Storage family correction (task: confirm the eUFS branch family)
+
+`ufshc@1d84000` requests **`GCC_UFS_PHY_*`** — AXI, AGGRE_UFS_PHY_AXI, AHB, UNIPRO_CORE, ICE_CORE,
+plus the TX/RX lane symbol branches — with `freq-table-hz` 75000000/300000000 and
+`phys = <&ufsphy_mem>` (`lahaina.dtsi:3038-3080`). The `GCC_UFS_CARD_*` family at 0x75xxx belongs
+to an external slot and must not be used for this board. The PHY branches use the self-contained
+form (enable and status in the same CFG word, `BIT(0)`, with `BIT(1)` as the hardware-controlled
+twin) at 0x77010 AXI, 0x77018 AHB, 0x7705c UNIPRO, 0x77064 ICE, 0x770cc aggregate, RCGs at 0x77024
+(mnd 8), 0x7706c and 0x77084 (mnd 0), reset BCR 0x77000 and power domain 0x77004 — the domain
+sits at BCR + 4, the same relation the extraction found for the other GCC blocks. Implemented as
+`og_ufs_phy_enable()` in `package/OdinClocks.c` and covered by the clock test suite.
 
 ## Board-fact artifacts written from this evidence
 

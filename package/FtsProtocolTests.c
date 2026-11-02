@@ -19,6 +19,7 @@ static uint8_t g_script[SCRIPT_RESPONSES][LOG_BYTES];
 static size_t g_script_len[SCRIPT_RESPONSES];
 static unsigned g_script_heads[SCRIPT_RESPONSES];   /* 1 = the response carries a dummy byte */
 static unsigned g_script_count, g_script_next;
+static int g_sticky_response;   /* replay the last scripted response when the script runs out */
 
 static unsigned g_ms_delays, g_us_delays;
 
@@ -42,14 +43,20 @@ static int mock_xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len, int 
     unsigned slot;
     (void)ctx; (void)keep_cs;
     if (tx != NULL) {
-        if (g_log_count >= LOG_TRANSACTIONS || len > LOG_BYTES) return -1;
+        /* A full log stops recording but must not fail the transfer, or a long poll loop would
+         * report a bus error instead of the timeout under test. */
+        if (g_log_count >= LOG_TRANSACTIONS || len > LOG_BYTES) return 0;
         memcpy(g_log[g_log_count], tx, len);
         g_log_len[g_log_count] = len;
         g_log_count++;
         return 0;
     }
-    if (g_script_next >= g_script_count) return -1;
-    slot = g_script_next++;
+    if (g_script_next >= g_script_count) {
+        if (!g_sticky_response || g_script_count == 0u) return -1;
+        slot = g_script_count - 1u;
+    } else {
+        slot = g_script_next++;
+    }
     if (len != g_script_len[slot]) return -1;
     memcpy(rx, g_script[slot], len);
     return 0;
@@ -257,6 +264,105 @@ int main(void) {
         event[2] = 0xFF; event[3] = 0xFF;
         check(fts_decode_point(event, &t) == FTS_OK && t.x == FTS_AXIS_X_MAX - 1u,
               "x clamped into the reported axis space");
+    }
+
+    /* 11b. Flash burn frames, asserted against the vendor literals. */
+    {
+        const uint8_t ready[2] = { 0x00, 0x00 };
+        const uint8_t busy[2] = { 0x00, 0x80 };
+        uint8_t mask[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+        script_reset();
+        check(fts_hold_m3(&g_bus) == FTS_OK, "hold M3");
+        {
+            const uint8_t e[] = { 0xFA, 0x20, 0x00, 0x00, 0x24, 0x01 };
+            check(memcmp(g_log[0], e, sizeof e) == 0, "hold M3 frame");
+            check(g_log_count == 6, "hold M3 re-applies the five SPI4 writes");
+        }
+        script_reset();
+        check(fts_flash_unlock(&g_bus) == FTS_OK, "flash unlock");
+        {
+            const uint8_t e0[] = { 0xFA, 0x20, 0x00, 0x00, 0x25, 0x20 };
+            const uint8_t e1[] = { 0xFA, 0x20, 0x00, 0x00, 0x6B, 0x00 };
+            check(memcmp(g_log[0], e0, 6) == 0 && memcmp(g_log[1], e1, 6) == 0,
+                  "unlock pair in order");
+        }
+        script_reset();
+        check(fts_flash_erase_unlock(&g_bus) == FTS_OK, "erase unlock");
+        {
+            const uint8_t e[] = { 0xFA, 0x20, 0x00, 0x00, 0xDE, 0x03 };
+            check(memcmp(g_log[0], e, 6) == 0, "erase unlock frame");
+        }
+        script_reset();
+        check(fts_flash_power_guards(&g_bus) == FTS_OK, "power guards");
+        {
+            const uint8_t e0[] = { 0xFA, 0x20, 0x00, 0x00, 0x1B, 0x66 };
+            const uint8_t e1[] = { 0xFA, 0x20, 0x00, 0x00, 0x68, 0x13 };
+            check(memcmp(g_log[0], e0, 6) == 0 && memcmp(g_log[1], e1, 6) == 0,
+                  "UVLO then auto power down");
+        }
+        script_reset();
+        check(fts_flash_set_page_mask(&g_bus, mask) == FTS_OK, "page mask");
+        {
+            const uint8_t e[] = { 0xFA, 0x20, 0x00, 0x01, 0x28, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+            check(g_log_len[0] == 11 && memcmp(g_log[0], e, 11) == 0, "mask frame is 11 bytes");
+        }
+        script_reset();
+        check(fts_flash_erase_page(&g_bus, mask) == FTS_OK, "erase page");
+        {
+            const uint8_t e0[] = { 0xFA, 0x20, 0x00, 0x00, 0x6A, 0x80 };
+            const uint8_t e2[] = { 0xFA, 0x20, 0x00, 0x00, 0x6B, 0x00, 0xFF, 0x1C, 0x90 };
+            check(memcmp(g_log[0], e0, 6) == 0, "erase start frame");
+            check(g_log_count == 3 && memcmp(g_log[2], e2, 9) == 0, "erase trigger frame");
+        }
+        script_reset();
+        script_reply(busy, sizeof busy, 1);
+        script_reply(busy, sizeof busy, 1);
+        script_reply(ready, sizeof ready, 1);
+        check(fts_flash_wait_ready(&g_bus, FTS_FLASH_DMA_REG) == FTS_OK, "ready after two busy reads");
+        check(g_ms_delays == 2, "50 ms waited per busy poll");
+        script_reset();
+        script_reply(busy, sizeof busy, 1);
+        g_sticky_response = 1;
+        check(fts_flash_wait_ready(&g_bus, FTS_FLASH_DMA_REG) == FTS_ERR_TIMEOUT,
+              "a permanently busy flash times out");
+        g_sticky_response = 0;
+        script_reset();
+        {
+            uint8_t data[32];
+            for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)i;
+            check(fts_flash_stage(&g_bus, FTS_DMA_STAGING_ADDR / 4u, data, sizeof data) == FTS_OK,
+                  "staging write accepted");
+            check(g_log[0][0] == 0xFA && g_log[0][1] == 0x00 && g_log[0][2] == 0x04 &&
+                  g_log[0][3] == 0x00 && g_log[0][4] == 0x00, "staging address big-endian");
+            check(g_log_len[0] == 37 && g_log[0][5] == 0 && g_log[0][36] == 31,
+                  "frame is header plus 32 data bytes");
+            check(fts_flash_stage(&g_bus, 0x1000u, data, 33) == FTS_ERR_PARAM,
+                  "a non word multiple is refused");
+        }
+        script_reset();
+        {
+            uint8_t m0 = 0, m1 = 0;
+            fts_ftb_field((const uint8_t *)"\x00\x00", 0, (uint32_t *)&m0);
+            (void)m0; (void)m1;
+            check(fts_flash_program(&g_bus, 0x1234, 32) == FTS_OK, "program frame pair");
+            check(g_log[0][4] == 0x72 && g_log[0][7] == 0x34 && g_log[0][8] == 0x12 &&
+                  g_log[0][9] == 0x07 && g_log[0][10] == 0x00,
+                  "DMA config carries the target word and the count minus one");
+            check(g_log_len[1] == 12 && g_log[1][11] == 0xC0, "start frame ends with the DMA code");
+            check(fts_flash_program(&g_bus, 0u, 0u) == FTS_ERR_PARAM, "zero byte count refused");
+        }
+        script_reset();
+        {
+            uint8_t image[32];
+            uint8_t mask[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+            const uint8_t ready2[2] = { 0x00, 0x00 };
+            for (unsigned i = 0; i < sizeof image; i++) image[i] = (uint8_t)(i + 1);
+            script_reply(ready2, sizeof ready2, 1);   /* erase completion */
+            script_reply(ready2, sizeof ready2, 1);   /* program completion */
+            check(fts_flash_burn_section(&g_bus, image, sizeof image, 0x2000, mask) == FTS_OK,
+                  "one chunk burns end to end");
+            check(g_log_count == 3 + 1 + 1 + 2 + 1, "erase frames, waits, staging and program");
+        }
     }
 
     /* 12. Bad arguments are refused without touching the bus. */

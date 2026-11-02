@@ -62,7 +62,9 @@ findings = ["Collect the first memory and dma observation, its cause when establ
 completion = ["All handoff regions are accounted for and each enabled DMA engine accesses its allocated range with the documented cache policy."]
 limits = ["Hardware inputs and implementation are pending for this example board."]
 next_action = ["Inventory the required memory and dma inputs before implementation."]
-evidence = []
+evidence = [
+    { kind = "host", reference = "package/OdinReservations.c", command = "cc -std=c11 -Wall -Wextra -Werror -include stdio.h -include string.h -o /tmp/odr-tests package/OdinReservations.c package/OdinReservationsTests.c && /tmp/odr-tests", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "the modem PIL versus DXE heap question is a lifetime question rather than an overlap: no-map regions bind the OS while the firmware heap is reclaimed at ExitBootServices; 21 regions enumerated, proven non-overlapping, totalling 640-768 MiB and all ending below 0xECA00000" },
+]
 
 [[area]]
 id = "storage"
@@ -78,7 +80,8 @@ limits = ["Hardware inputs and implementation are pending for this example board
 next_action = ["Inventory the required storage and root inputs before implementation."]
 evidence = [
     { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/lahaina.dtsi", result = "ufshc@1d84000 with ufs_ice 0x1d88000/0x8000 and ufs_ice_hwkm 0x1d90000/0x9000, GIC_SPI 265, two lanes per direction" },
-    { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/xiaomi-sm8350-common.dtsi", result = "QMP phy 0x1d87000/0xe10 with compatible qcom,ufs-phy-qmp-v4-lahaina" }
+    { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/xiaomi-sm8350-common.dtsi", result = "QMP phy 0x1d87000/0xe10 with compatible qcom,ufs-phy-qmp-v4-lahaina" },
+    { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/lahaina.dtsi", result = "the board eUFS requests GCC_UFS_PHY_* with freq-table-hz 75/300 MHz, so the card family at 0x75xxx does not apply; the PHY branches are the self-contained form at 0x77010/0x77018/0x7705c/0x77064/0x770cc with the domain at BCR plus 4" }
     ]
 
 [[area]]
