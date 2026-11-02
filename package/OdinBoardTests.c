@@ -63,11 +63,19 @@ int main(void) {
     check(TB_SUPER_RESOLUTION == 1 && TB_FW_NAME[0] == 's', "super resolution and firmware name present");
 
     /* Backlight DCS scaling: clamps at both ends and is monotonic. */
-    check(db_backlight_to_dcs(0) == 0, "below minimum reads zero");
-    check(db_backlight_to_dcs(DB_BL_MIN) == 0, "at minimum reads zero");
-    check(db_backlight_to_dcs(DB_BL_MAX) == 255, "at maximum reads full");
-    check(db_backlight_to_dcs(DB_BL_MAX + 100) == 255, "above maximum clamps");
-    check(db_backlight_to_dcs(1000) < db_backlight_to_dcs(3000), "brightness mapping is monotonic");
+    /* The brightness path writes the raw level, not a scaled byte: the vendor driver only
+     * bounds it at 0xffff and exchanges the two bytes because this panel declares inverted
+     * DBV. An earlier revision of this header claimed DCS 0x51 is 8-bit and scaled into
+     * 0..255, which would have made 4095 levels unreachable. */
+    check(DB_BL_CONTROL_DCS == 1 && DB_BL_MIN == 2 && DB_BL_MAX == 4095,
+          "the board's DCS range is quoted, not assumed");
+    check(DB_BL_INIT_LEVEL == 100u && DB_BL_INVERTED_DBV == 1,
+          "init level and the inverted-dbv flag come from the board and panel");
+    check(DB_BL_DELAY_UNTIL_FIRST_FRAME == 1, "the panel defers its first brightness change");
+    check(db_backlight_wire_level(0x1234u) == 0x3412u && db_backlight_wire_level(100u) == 0x6400u,
+          "the byte exchange is its own step, applied before the payload order");
+    check(DB_HBM_MAX == 2047u && DB_MAX_BRIGHTNESS_CLONE == 8191u,
+          "the unmodelled mi,HBM bands are recorded with their numbers");
 
     /* Scanout capacity derived from the vendor splash region. */
     uint32_t frame = DB_WIDTH * DB_HEIGHT * DB_STRIDE_BYTES_PER_PIXEL;

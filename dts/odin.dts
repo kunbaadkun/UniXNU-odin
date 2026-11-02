@@ -48,7 +48,11 @@
 //   name       "xiaomi 42 02 0a cmd mode dsc dsi panel", panel-type dsi_cmd_mode, bpp 24
 //   60 Hz      1080x2400 hfp 40 hbp 20 hsync 10 vbp 2000 vfp 2704 vsync 2 clk 1100000000
 //   90 Hz      vbp 1000 vfp 1336 ; 120 Hz vbp 500 vfp 652
-//   backlight  bl_ctrl_dcs, bl-min 2, bl-max 4095 (odin: xiaomi-sm8350-common.dtsi:279-288)
+//   backlight  bl_ctrl_dcs, bl-min 2, bl-max 4095, brightness-init-level 100
+//              (odin: xiaomi-sm8350-common.dtsi:282-286) and bl-inverted-dbv plus
+//              bl-update-flag "delay_until_first_frame" (panel dtsi:39-40): the level is written
+//              raw as a 16-bit DCS 0x51 parameter with its bytes exchanged, and the first change
+//              waits for a queued frame. See package/OdinDisplayBacklight.h.
 //   TE / reset <&tlmm 82 0> / <&tlmm 24 0>
 //   supplies   vddio display_prim_vddi (gpio 42), vddd display_prim_vddd (gpio 83),
 //              avdd L13C (odin-sm8350.dtsi:410-415), amoled ECM ab@f900 / ibb@f800

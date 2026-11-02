@@ -50,19 +50,47 @@
 #define DB_DSC_BIT_PER_COMPONENT 10                /* [V] line 250 */
 #define DB_DSC_BIT_PER_PIXEL 8                      /* [V] line 251 */
 
-/* ---- backlight ------------------------------------------------------------------ */
-/* DCS-controlled (no dedicated backlight IC): brightness is written into the panel.
- * The range comes from the odin overlay, so the scale is 0..4093 in panel units. */
-#define DB_BL_CONTROL_DCS 1                        /* [R] xiaomi-sm8350-common.dtsi:279-288 */
-#define DB_BL_MIN 2                                /* [R] same */
-#define DB_BL_MAX 4095                             /* [R] same */
-#define DB_BL_SCALE 4095                           /* [V] DCS 0x51 uses 8-bit, so the driver
-                                                    * must scale panel units into 0..255 */
-static inline uint8_t db_backlight_to_dcs(uint32_t value) {
-    if (value <= DB_BL_MIN) return 0;
-    if (value >= DB_BL_MAX) return 255;
-    return (uint8_t)(((value - DB_BL_MIN) * 255u + (DB_BL_MAX - DB_BL_MIN) / 2) /
-                     (DB_BL_MAX - DB_BL_MIN));
+/* ---- backlight ------------------------------------------------------------------
+ * DCS-controlled (no dedicated backlight IC): brightness is written into the panel over the
+ * same DSI link as everything else. Two readings of the vendor tree changed this block:
+ *
+ *   1. The driver writes the level itself, 16 bits, and bounds it only at 0xffff
+ *      ([V] techpack dsi_panel.c:562-565, 588). There is no scaling into 8 bits anywhere on
+ *      this path - an earlier version of this header claimed there was, and the claim made
+ *      the panel's top 4095-255 levels unreachable.
+ *   2. This panel sets `qcom,mdss-dsi-bl-inverted-dbv` ([V] panel dtsi:39), and inverted DBV
+ *      means the driver exchanges the two bytes of the level before sending it
+ *      ([V] dsi_panel.c:583-584). Combined with the wire order (low parameter byte first,
+ *      [V] drm_mipi_dsi.c:1057-1061) the bytes on the link come out big-endian, which is the
+ *      opposite of what an unwary port writes.
+ */
+#define DB_BL_CONTROL_DCS 1                        /* [V] xiaomi-sm8350-common.dtsi:282 "bl_ctrl_dcs" */
+#define DB_BL_MIN 2                                /* [V] same line 283 */
+#define DB_BL_MAX 4095                             /* [V] same line 284, and 286 for brightness-max */
+#define DB_BL_INIT_LEVEL 100u                      /* [V] same line 285 qcom,mdss-brightness-init-level */
+#define DB_BL_INVERTED_DBV 1                       /* [V] dsi-panel-k8-42-02-0a-dsc-cmd.dtsi:39 */
+#define DB_DCS_SET_DISPLAY_BRIGHTNESS 0x51u        /* [V] drm_mipi_dsi.c:1060 */
+#define DB_BL_FORMAT_MAX 0xffffu                   /* [V] dsi_panel.c:562 above this the driver refuses */
+/* [V] panel dtsi:40 qcom,bl-update-flag = "delay_until_first_frame", consumed at
+ * dsi_panel.c:2567 into BL_UPDATE_DELAY_UNTIL_FIRST_FRAME: the first brightness change is
+ * held until a frame has been queued, because writing 0x51 into an unrefreshed command-mode
+ * panel is what makes the first frames show at the wrong level. */
+#define DB_BL_DELAY_UNTIL_FIRST_FRAME 1
+
+/* High-brightness and clone ranges are declared by the panel ([V] panel dtsi:684-686, 701:
+ * mi,hbm-bl-min-level 1, mi,hbm-bl-max-level 2047, mi,max-brightness-clone 8191,
+ * mi,panel-hbm-backlight-threshold 2047). Their consumers live in the Xiaomi display extras,
+ * not in dsi_panel.c, so no rule is modelled here and OdinDisplayBacklight refuses a level
+ * above DB_BL_MAX rather than guessing which of these bands a value belongs to. */
+#define DB_HBM_MIN 1u                              /* [V] panel dtsi:684 */
+#define DB_HBM_MAX 2047u                           /* [V] panel dtsi:685 */
+#define DB_MAX_BRIGHTNESS_CLONE 8191u              /* [V] panel dtsi:686 */
+#define DB_HBM_THRESHOLD 2047u                     /* [V] panel dtsi:701 */
+
+/* The level the DCS parameters must carry: the byte exchange the inverted flag asks for. */
+static inline uint32_t db_backlight_wire_level(uint32_t level)
+{
+    return ((level & 0xffu) << 8) | (level >> 8);
 }
 
 /* ---- GPIOs ---------------------------------------------------------------------- */

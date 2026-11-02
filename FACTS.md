@@ -368,6 +368,46 @@ cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/pm4-tests package/OdinGpuPm
 gpu-pm4: all checks passed   # encodings, refusals, protected-window balance, ME_INIT padding
 ```
 
+## Brightness transport, corrected against the vendor driver
+
+The display guide's third stage is the brightness transport, and the first thing the port had to
+do was stop guessing about it. `package/OdinDisplayBacklight.{h,c}` is the result, with
+`techpack/display/msm/dsi/dsi_panel.c` (5236 lines) and `drivers/gpu/drm/drm_mipi_dsi.c` as the
+sources.
+
+Three facts changed the shape of the code:
+
+- **the level is not scaled.** `dsi_panel_update_backlight` bounds it at `0xffff` and hands it to
+  `mipi_dsi_dcs_set_display_brightness` as-is (dsi_panel.c:562-588). The board's range is 2..4095
+  (xiaomi-sm8350-common.dtsi:282-286, now read first-hand: TE gpio 82 and reset gpio 24 came out
+  of `[R]` into `[V]` with it). An earlier `db_backlight_to_dcs()` in `OdinDisplayBoard.h` claimed
+  DCS 0x51 is 8-bit and compressed 2..4095 into 0..255 - quietly discarding 3840 of the panel's
+  levels. It is gone, replaced by `db_backlight_wire_level()`.
+- **this panel inverts DBV.** `qcom,mdss-dsi-bl-inverted-dbv` is set (panel dtsi:39) and the driver
+  exchanges the level's two bytes when it is (dsi_panel.c:583-584). The DRM helper then writes the
+  payload low byte first (drm_mipi_dsi.c:1057-1061). The two rules cancel, so **the level appears
+  big-endian on the link**: 100 leaves as `51 00 64`, `0x0F2C` as `51 0F 2C`. A port that knows
+  only one of them sends a packet that looks entirely plausible and is wrong - 100 would be
+  `51 64 00`, i.e. level 100 at the other end of the range.
+- **two holds happen before the transport is touched.** An unchanged level is recorded and dropped
+  (dsi_panel.c:659-661). And `qcom,bl-update-flag = "delay_until_first_frame"` (panel dtsi:40,
+  parsed at :2567) means the *first* change waits until a frame has been queued - on a command-mode
+  panel that is the difference between the first frames arriving at the right level or the wrong
+  one. Both are modelled as state, with counters, because both are about real packets.
+
+Also settled from the same reading: odin's panel sets no `qcom,bl-dsc-cmd-state`, so the driver's
+default keeps the brightness write in high-speed mode; the LP-mode path exists in the layer because
+it is a panel property, not a constant. The `mi,HBM` and clone bands (1..2047, threshold 2047,
+clone 8191 at panel dtsi:684-701) are recorded but **not** modelled - their consumers are Xiaomi
+extras outside `dsi_panel.c`, so a level above the board's maximum is refused rather than assigned
+to a band by guesswork. The demura and dc-vi follow-up writes (dsi_panel.c:588-592) and the AOD
+0x51 hold are open for the same reason.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/bl-tests package/OdinDisplayBacklight.c package/OdinDisplayBacklightTests.c
+display-backlight: all checks passed   # eleven suites in total, sh package/run-tests.sh
+```
+
 
 ## Still required, and why nothing was invented for them
 
@@ -408,12 +448,27 @@ sh package/run-tests.sh
 ```
 
 ```sh
-dtc -I dts -O dtb -i ../UniXNU-sm8350-common/dts -o /tmp/board.dtb dts/odin.dts      # 0 errors
+dtc -I dts -O dtb -i ../UniXNU-sm8350-common/dts -o /tmp/board.dtb dts/odin.dts
+  # 0 errors and 0 warnings, after renaming gmu@3d69000 to gmu@3d6a000 - the vendor's unit address
+  # disagrees with its own reg (lahaina-gpu.dtsi:285-289) - and giving the bluetooth node the unit
+  # address its reg already carried. The window is what a driver maps, so nodes are named after it.
 scripts/make-adt.py --dtb /tmp/board.dtb --os-profile profiles/os/ipados-17.7.11-21H461/profile.toml \
-  --board ../UniXNU-odin/board.toml --unique-chip-id <test seed> --output /tmp/odin.adt
-  # board as committed (gic only): 13936 bytes
-  # all 11 nodes enabled:            16708 bytes, arm-io 0x1000000 + 0x17000000
+  --board ../UniXNU-odin/board.toml --unique-chip-id 0x0102030405060708 --output /tmp/odin.adt
+  # the seed must be a 64-bit value: a 128-bit hex string is refused with
+  # "Platform identity requires a nonzero u64 seed and u32 chip ID"
+  # measured again after the node-name fix below, with the same seed:
+  #   board as committed (gic only): 13792 bytes
+  #   all 11 exported nodes enabled: 16912 bytes
+  #   arm-io window: the lowest exported register is ufshc 0x1d84000, so the base aligns down to
+  #   0x1000000; the highest end is the GIC redistributor at 0x17b60000, a raw span of 0x16b60000
+  #   which the generator rounds up to 0x17000000. Non-zero base, as the constraint requires.
 python3 scripts/porting-record.py check --device ../UniXNU-odin                       # 13 areas
+
+./unixnu fetch -D ../UniXNU-odin
+  # https git fails on this host with "Error in the HTTP2 framing layer"; the feed resolves with
+  # a per-invocation rewrite, which touches no configuration file:
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.git@github.com:.insteadOf' \
+    GIT_CONFIG_VALUE_0='https://github.com/' ./unixnu fetch -D ../UniXNU-odin
 ```
 
 ## GCC clock layer, implemented and tested

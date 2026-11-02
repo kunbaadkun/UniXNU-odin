@@ -3,4 +3,4 @@ name = "sm8350"
 kind = "soc"
 # Created by this port: no SM8350 SoC repository existed upstream, where only SM8550 has one.
 git = "https://github.com/qine233/UniXNU-sm8350-common"
-commit = "b12109c613b063958f03c20903de4ee9b6133885"
+commit = "3f3b83ba4701d83a37a67b4d6087700b9810d3ad"
