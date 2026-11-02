@@ -408,6 +408,47 @@ cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/bl-tests package/OdinDispla
 display-backlight: all checks passed   # eleven suites in total, sh package/run-tests.sh
 ```
 
+## Power rails: what feeds each subsystem, and in what order
+
+XNU has no regulator framework, so the board's supply properties cannot be read the way a Linux
+driver reads them - they have to be *known*. `package/OdinPowerBoard.{h,c}` is that knowledge,
+transcribed from three files of the pinned vendor tree, with the row-to-line mapping asserted by
+`package/OdinPowerBoardTests.c`.
+
+| consumer | signal | rail | declared on this board |
+| --- | --- | --- | --- |
+| storage | `vcc` | pm8350_l7 | 2504000..2950000 uV, 800000 uA (xiaomi-sm8350-common.dtsi:124-126) |
+| storage | `vccq` | pm8350_l9 | 900000 uA, **no level declared** (:131-132) |
+| storage | `vccq-parent` | **pm8350_s12** | 210000 uA (:137-138) |
+| display | entry 0 `vddio` | display_prim_vddi | fixed, tlmm **42**, regulator-boot-on, 1800000 uV, 60700/80 uA (odin-sm8350.dtsi:37-41) |
+| display | entry 1 `vddd` | display_prim_vddd | fixed, tlmm **83**, boot-on, same levels (odin-sm8350.dtsi:45-49) |
+| display | entry 2 `avdd` | L13C | 3000000 uV, 10000/0 uA |
+| input | `vdd` | L2C | no level or load declared in these files (odin-sm8350.dtsi:93) |
+| input | `avdd` | touch_avddsource_vreg | fixed, tlmm **132**, 3008000 uV, boot-on **and always-on** (:81-85, :55-58) |
+
+Three things in that table are worth stopping at:
+
+- **`vccq` has a parent supply.** `qcom,vccq-parent-supply = <&pm8350_s12>` is not visible from
+  the UFS controller node, and `opb_enable()` refuses pm8350_l9 until pm8350_s12 is up - and the
+  subsystem gate re-checks the parent rather than trusting a bit a caller may have set.
+- **the panel's supplies are an ordered list**, not a set: vddio, then vddd, then avdd, each with
+  a two-millisecond sleep before off and after on. Those numbers are the driver's own pacing.
+- **two fixed rails are `regulator-boot-on`**, so a warm handoff from vendor firmware already has
+  them enabled. The state model starts from that, which is what makes `opb_can_enable_panel()`
+  report only `L13C` as missing instead of demanding GPIO writes that already happened.
+
+Undeclared values stay undeclared: `vccq`'s level and `L2C`'s level and load are recorded as
+zeros, and no gate treats a zero as a default. The note is repeated in `dts/sm8350.dtsi` beside
+the UFS node, since that is where someone enabling storage will look.
+
+Still open in this area: no PMIC *access* path exists for SM8350 here (this layer says what to
+raise, not how to write the PMIC), and battery, charger and suspend/resume are not inventoried.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/power-tests package/OdinPowerBoard.c package/OdinPowerBoardTests.c
+power-board: all checks passed   # twelve suites in total
+```
+
 
 ## Still required, and why nothing was invented for them
 

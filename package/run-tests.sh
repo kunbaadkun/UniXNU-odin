@@ -19,6 +19,8 @@ cc -std=c11 -Wall -Wextra -Werror -I "$here" -o "$out/otp-tests" \
    "$here/OdinTouchPipeline.c" "$here/FtsProtocol.c" "$here/OdinTouchReport.c" "$here/OdinTouchPipelineTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/bl-tests" \
    "$here/OdinDisplayBacklight.c" "$here/OdinDisplayBacklightTests.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/power-tests" \
+   "$here/OdinPowerBoard.c" "$here/OdinPowerBoardTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/gpu-pm4-tests" "$here/OdinGpuPm4.c" "$here/OdinGpuPm4Tests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-transport-tests" \
    "$here/OdinUfsTransport.c" "$here/OdinUfsTransportTests.c"
@@ -40,6 +42,7 @@ run touch-report   "$out/otr-tests"
 run touch-pipeline "$out/otp-tests"
 run display-bl     "$out/bl-tests"
 run gpu-pm4        "$out/gpu-pm4-tests"
+run power-board    "$out/power-tests"
 run ufs-transport  "$out/ufs-transport-tests"
 run ufs-smmu       "$out/ufs-smmu-tests"
 exit $status
