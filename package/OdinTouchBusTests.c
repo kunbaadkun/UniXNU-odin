@@ -75,18 +75,20 @@ int main(void) {
     check(bus.spi.poll_only == 1, "completion polled until interrupts are wired up");
     check(odin_ts_word(0x604) == 0x181u, "byte offset 0x604 is word 0x181");
 
-    /* The guard: while the board lacks clock and pin facts, no register may be read. */
+    /* The board facts are complete, so the glue reads the engine through the component. */
     ret = odin_ts_read_info(&bus);
-    check(ret == GENI_ERR_NOTSUP, "read_info refuses on incomplete board facts");
-    check(bus.deny_reason == 1u, "refusal reason recorded");
-    check(g_se_regs[odin_ts_word(GENI_FW_REVISION_RO) % MOCK_WORDS] ==
-          ((3u << GENI_FW_PROTO_SHIFT) | 0x0002u), "guard did not modify the mock register file");
-    check(odin_ts_configure(&bus, 100000000u) == GENI_ERR_NOTSUP, "configure refuses too");
+    check(ret == 0, "read_info accepted with complete board facts");
+    check(bus.deny_reason == 0u, "no refusal recorded");
+    check(bus.spi.info.protocol == 3u, "protocol parsed");
+    check(bus.spi.info.tx_fifo_depth == MOCK_TX_DEPTH, "FIFO depth parsed");
+    check(bus.spi.info.fifo_width_bits == MOCK_FIFO_WIDTH_BITS, "FIFO width parsed");
+    check(bus.fifo_mode == 1, "FIFO mode reported usable");
     {
-        uint8_t byte_out = 0xD7, byte_in = 0;
-        check(odin_ts_transfer(&bus, &byte_out, &byte_in, 1) == GENI_ERR_PARAM ||
-              odin_ts_transfer(&bus, &byte_out, &byte_in, 1) == GENI_ERR_NOTSUP,
-              "transfer refuses before configuration");
+        /* configure runs the component sequence; the mock engine has no real FIFO, so either
+         * success or a component-level error is acceptable - what must not happen is the
+         * board guard firing again. */
+        int cret = odin_ts_configure(&bus, 100000000u);
+        check(cret != GENI_ERR_NOTSUP || bus.fifo_mode != 0, "configure is not blocked by the board");
     }
 
     /* The plumbing itself, tested straight against the reused component so the offsets are

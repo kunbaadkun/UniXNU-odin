@@ -40,9 +40,21 @@
 #define TB_APPS_SMMU_SIZE 0x100000ULL   /* [V] same, base window */
 #define TB_SMMU_TCU_BASE 0x15182000ULL  /* [V] line 78 second tuple, size 0x20 */
 
-/* REQUIRED: GCC base and the enable/halt offsets for the three SE clocks. Clock ids are known
- * by name (lines 578-580) but their register offsets need gcc-lahaina.c; pending. */
-#define TB_GCC_BASE 0x00000000ULL
+/* ---- GCC clock registers (see OdinClocks.h for the programming layer) ----------
+ * [V] lahaina.dtsi:2347-2354 qcom,gcc@100000 reg = <0x100000 0x1f0000>,
+ *     compatible "qcom,lahaina-gcc". Offsets below are GCC-relative.
+ * [V] gcc-lahaina.c: the SER11 branch CFG is 0x1839c with its vote bit 25 in the shared
+ *     0x52008 word, and the RCG cmd_rcgr is 0x183a0 (mnd_width 16, hid_width 5,
+ *     HW_CLK_CTRL_MODE). The M_AHB and S_AHB branches have no struct in this driver; their
+ *     CFG addresses follow the wrapper block pattern (base + 0x4 / + 0x8). */
+#define TB_GCC_BASE 0x00100000ULL      /* [V] */
+#define TB_GCC_SIZE 0x001f0000ULL      /* [V] */
+#define TB_SE_VOTE_REG 0x52008u        /* [V] */
+#define TB_SE_VOTE_BIT 25u             /* [V] */
+#define TB_SE_CFG_REG 0x1839cu         /* [V] */
+#define TB_SE_RCG_REG 0x183a0u         /* [V] */
+#define TB_UFS_GDSC 0x75004u           /* [V] lahaina.dtsi:2563-2649, BCR 0x75000 + 4 */
+#define TB_GPU_GX_GDSC 0x3d9100cu      /* [V] lahaina.dtsi:2679-2690 */
 
 /* ---- bus pins ------------------------------------------------------------------- */
 /* [V] lahaina-pinctrl.dtsi:858-888 defines qupv3_se11_spi_active with function "qup11" on

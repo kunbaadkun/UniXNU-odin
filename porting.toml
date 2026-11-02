@@ -46,37 +46,8 @@ findings = ["Collect the first cpu and interrupts observation, its cause when es
 completion = ["Every enabled CPU reaches its entry checkpoint and timer/IPI handling works on each enabled CPU."]
 limits = ["Hardware inputs and implementation are pending for this example board."]
 next_action = ["Inventory the required cpu and interrupts inputs before implementation."]
-evidence = []
-
-[[area]]
-id = "memory"
-status = "planned"
-components = []
-paths = ["dts/**", "package/*Smmu*", "package/*Memory*", "scripts/*smmu*", "scripts/*memory*"]
-inputs = ["Identify the memory and dma hardware, resources and existing component interfaces for this board."]
-configuration = ["Record the board.toml fields, DTS properties and defconfig values used for memory and dma."]
-procedure = ["Follow the memory and dma stage in the porting guide and record the actual commands."]
-findings = ["Collect the first memory and dma observation, its cause when established, and the resulting implementation decision."]
-completion = ["All handoff regions are accounted for and each enabled DMA engine accesses its allocated range with the documented cache policy."]
-limits = ["Hardware inputs and implementation are pending for this example board."]
-next_action = ["Inventory the required memory and dma inputs before implementation."]
-evidence = []
-
-[[area]]
-id = "storage"
-status = "planned"
-components = []
-paths = ["drivers/ShengUfs", "scripts/*ufs*", "scripts/*storage*", "scripts/*userdata*", "scripts/*root*"]
-inputs = ["Identify the storage and root hardware, resources and existing component interfaces for this board."]
-configuration = ["Record the board.toml fields, DTS properties and defconfig values used for storage and root."]
-procedure = ["Follow the storage and root stage in the porting guide and record the actual commands."]
-findings = ["UFS host window 0x1d84000/0x3000 with inline crypto at 0x1d88000/0x8000 and its HWKM at 0x1d90000/0x9000, QMP phy 0x1d87000/0xe10, apps SMMU stream id 0xE0.", "Open: GCC clock and GDSC offsets for UFS, so the transport cannot be enabled yet."]
-completion = ["Host: register, clock, link and SMMU facts match the board inventory.", "Reads: SCSI capacity, GPT and known blocks are correct; OS/SystemOS windows stay within userdata.", "Root: the configured volume mounts and launchd starts. Persistence: writes survive reboot within the allocated Data region."]
-limits = ["Hardware inputs and implementation are pending for this example board."]
-next_action = ["Inventory the required storage and root inputs before implementation."]
-evidence = [
-    { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/lahaina.dtsi", result = "ufshc@1d84000 with ufs_ice 0x1d88000/0x8000 and ufs_ice_hwkm 0x1d90000/0x9000, GIC_SPI 265, two lanes per direction" },
-    { kind = "source", reference = "https://github.com/Inkypen79/kernel_xiaomi_odin/blob/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f/arch/arm64/boot/dts/vendor/qcom/xiaomi-sm8350-common.dtsi", result = "QMP phy 0x1d87000/0xe10 with compatible qcom,ufs-phy-qmp-v4-lahaina" }
+evidence = [,
+    { kind = "host", reference = "package/OdinClocks.c", command = "cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-clock-tests package/OdinClocks.c package/OdinClocksTests.c && /tmp/odin-clock-tests", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "GCC clock layer implemented and tested: SE11 branch 0x1839c with vote bit 25, RCG 0x183a0, CFG/M/N/D matching the vendor values for the same table entries, the 2h-1 pre divider, CEIL rate rounding from 7 MHz to 7372800, timeout reporting and refusal of hardware-owned GDSCs" }
     ]
 
 [[area]]

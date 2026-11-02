@@ -49,9 +49,12 @@ int main(void) {
     check(TB_GPI_DMA_SMMU_SID == 0x56, "GPI DMA stream id");
     check(TB_PANEL_X == 1080 && TB_PANEL_Y == 2400, "panel geometry");
 
-    /* The board still refuses to proceed while SM8350-specific inputs are missing. */
-    check(tb_inputs_complete() == 0, "touch inputs must still report incomplete");
-    check(TB_GCC_BASE == 0ULL, "GCC base stays a required input until gcc-lahaina.c is quoted");
+    /* Clock facts landed, so the gate is now open; the remaining unknown is orientation only. */
+    check(tb_inputs_complete() == 1, "touch inputs complete");
+    check(TB_GCC_BASE == 0x100000ULL && TB_GCC_SIZE == 0x1f0000ULL, "GCC window quoted");
+    check(TB_SE_CFG_REG == 0x1839cu && TB_SE_RCG_REG == 0x183a0u && TB_SE_VOTE_BIT == 25u,
+          "SER11 branch, RCG and vote bit quoted");
+    check(TB_UFS_GDSC == 0x75004u && TB_GPU_GX_GDSC == 0x3d9100cu, "power domain addresses quoted");
     check(TB_AXIS_X_MAX == 10800u && TB_AXIS_Y_MAX == 24000u, "odin reports a ten times panel space");
     check(TB_AXIS_SCALE * TB_PANEL_X == TB_AXIS_X_MAX && TB_AXIS_SCALE * TB_PANEL_Y == TB_AXIS_Y_MAX,
           "axis space is exactly ten times the panel geometry");

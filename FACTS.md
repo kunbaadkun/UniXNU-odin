@@ -279,9 +279,9 @@ firmware partition and is not in any repository.
 ## Still required, and why nothing was invented for them
 
 
-- **GCC register offsets** for `GCC_QUPV3_WRAP1_S3_CLK`, the two AHB clocks, UFS and GPU
-  clocks/GDSC: the clock *names* are quoted, the offsets need `gcc-lahaina.c`, and that
-  extraction is still running. `TB_GCC_BASE` stays 0 and `tb_inputs_complete()` stays false.
+- ~~GCC register offsets~~ closed by the clock layer above. Still missing for the UFS path: the
+  eUFS (non card) clock set, which the extraction reported as the PHY-side branch group rather
+  than `GCC_UFS_CARD_*`. Confirm which branch family `ufshc@1d84000` consumes before enabling.
 - **Flash burn sequence**: the erase/DMA loop, and the `.ftb` image itself, which lives only on
   the vendor firmware partition.
 - **Panel orientation for touch**: no rotation property is set on this board, so it stays a
@@ -298,6 +298,34 @@ scripts/make-adt.py --dtb /tmp/board.dtb --os-profile profiles/os/ipados-17.7.11
   # board as committed (gic only): 13936 bytes
   # all 11 nodes enabled:            16708 bytes, arm-io 0x1000000 + 0x17000000
 python3 scripts/porting-record.py check --device ../UniXNU-odin                       # 13 areas
+```
+
+## GCC clock layer, implemented and tested
+
+`package/OdinClocks.{h,c}` programs the SM8350 clock controller from the quoted register model:
+GCC at **0x100000 size 0x1f0000** (`qcom,gcc@100000`, compatible `qcom,lahaina-gcc`), RCG2 with
+`CMD 0x0 / CFG 0x4 / M 0x8 / N 0xc / D 0x10` and `CMD_UPDATE` polled clear, branch CFG with
+`BIT(31)` meaning "still halted", the shared vote words at 0x52000-0x52018, and GDSCs as bare DT
+nodes where clearing `SW_COLLAPSE` is the enable and `PWR_ON` is the status.
+
+Two things this generation does **not** have, which an SM8550-derived port would silently get
+wrong: the later `CMD_SRC 0x1c4 / CFG_SRC 0x1c8` RCG layout, and any `GCC_*_GDSC` dt-binding id
+(the power domains are `qcom,gdsc` nodes addressed directly, at `block BCR + 4`).
+
+The SE11 clock is branch CFG `0x1839c` with vote bit 25 in `0x52008`, RCG `0x183a0`, and —
+the trap worth naming — the table's third column is `h`, while the register holds `2h-1`.
+Encoding it wrong shifts every derived CFG value, so the tests assert the numbers the vendor
+driver writes for the same entries: 7.3728 MHz gives `CFG 0x102601, M 0x0180, N 0xC476,
+D 0xC2F6`, the XO entry gives `CFG 0x100001` with no M/N/D writes, and UFS AXI gives
+`0x100617 / 0x100607 / 0x100107 / 0x100103` for 25/75/150/300 MHz. A 7 MHz SPI request rounds
+**up** to 7.3728 MHz under the driver's CEIL policy; there is no exact 7 MHz table entry.
+
+The board gate is now open: `tb_inputs_complete()` returns true, so the touch bus glue reads the
+engine instead of refusing, which the bus tests confirm.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-clock-tests package/OdinClocks.c package/OdinClocksTests.c
+odin clocks: all checks passed        # rate rounding, encodings, sequence order, timeouts, HW-owned domain refusal
 ```
 
 ## Board-fact artifacts written from this evidence
