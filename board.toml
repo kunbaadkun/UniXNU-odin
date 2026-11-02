@@ -1,57 +1,57 @@
-# Board description of the Xiaomi Mi MIX 4 (huanxian, SM8350), read by the unixnu build driver.
+# Board description of the Xiaomi Mi MIX 4 (odin, SM8350), read by the unixnu build driver.
 #
-# Hardware facts: FACTS.md (evidence table, collection commands and shared-support gaps).
-# SoC feed: feeds.toml -> UniXNU-sm8350-common (created by this port; none existed upstream).
-# UEFI firmware: ../uefi-huanxian (Platforms/Xiaomi/huanxianPkg), not yet created.
+# Downstream codename is "odin" (not huanxian): MiCode/Xiaomi_Kernel_OpenSource README lists
+# "odin-r-oss | MIX 4 | Android R | LA.UM.9.14.r1-16700-LAHAINA.0".
+# Hardware facts and citations: FACTS.md. SoC feed: feeds.toml -> UniXNU-sm8350-common.
+# UEFI firmware: ../uefi-odin (Platforms/Xiaomi/odinPkg), not yet created.
 #
-# First OS target is ipados-17.7.11-21H461: it is the only profile whose components declare
-# support for the drivers available today, and the profile the existing SM8350 port (haydn) runs.
-# board.example stays true while REQUIRED_ inputs remain unmeasured; the build steps reject an
-# example board, so this flag is removed only once FACTS.md has no needs-device row left open.
+# First OS target is ipados-17.7.11-21H461: the only profile whose components declare support,
+# and the profile the existing SM8350 port (haydn) runs.
+# board.example stays true while REQUIRED_ inputs remain unmeasured.
 
 schema_version = 2
 
 [board]
 example = true
-name = "huanxian"
+name = "odin"
 soc = "SM8350"
 soc_source = "sm8350"
 os_profile = "ipados-17.7.11-21H461"
-description = "Xiaomi Mi MIX 4 (huanxian, Snapdragon 888+ / SM8350)"
-kit = "huanxian"
+description = "Xiaomi Mi MIX 4 (odin, Snapdragon 888+ / SM8350)"
+kit = "odin"
 
-# Reusable, SoC-neutral implementations only. SM8550-scoped components (Adreno740,
-# Sm8550Platform, ShengUfs, ShengNovatekTouch, Ath12kWifi, GopFramebuffer) are deliberately
-# absent: their hardware scope does not cover this board. See FACTS.md for the gap list.
+# SoC-neutral implementations only. SM8550-scoped components (Adreno740, Sm8550Platform,
+# ShengUfs, ShengNovatekTouch, Ath12kWifi) are absent on purpose: the odin touch controller is
+# FocalTech over SPI and the Wi-Fi block is not WCN7850, so neither matches. See FACTS.md.
 [components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot"]
 
 [kernel]
-defconfig = "huanxian_defconfig"
+defconfig = "odin_defconfig"
 config_fragments = ["arch:configs/common.config", "soc:configs/sm8350.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
 
 [device_tree]
-source = "device:dts/huanxian.dts"
+source = "device:dts/odin.dts"
 include_dirs = ["soc:dts"]
 
 [firmware]
-# Created by the firmware step of the porting guide. preflight scripts must fetch the stock
-# firmware archive, extract the inputs, build the firmware DTB and check the memory map.
-# preflight = ["scripts/download-huanxian-firmware.py", "scripts/extract-huanxian-firmware.py --delete-archive", "scripts/check-huanxian-firmware.py"]
-config = "huanxian"
-dsc = "Platforms/Xiaomi/huanxianPkg/huanxian.dsc"
-fd = "Build/huanxianPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+# Created by the firmware step: fetch the stock odin fastboot archive, extract inputs,
+# build the firmware DTB, check the memory map.
+# preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/check-odin-firmware.py"]
+config = "odin"
+dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
+fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
 
 [firmware.defines]
-DEVICE_MODEL = "huanxian"
+DEVICE_MODEL = "odin"
 
-# [bootimg] dtb = "build/huanxian/huanxian.dtb"   # produced by the firmware preflight
-# [bootimg] header version and OS version come from unpack_bootimg of the stock boot image.
+# [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
+# Header version and OS version come from unpack_bootimg of the stock odin boot image.
 
 [payload]
-volume = "HUANXNU"
+volume = "ODIN"
 size_mib = 192
 loader = "firmware"
 title = "UniXNU"
@@ -61,7 +61,7 @@ kernel_args = ["-v", "serial=3"]
 unixnu = "../UniXNU"
 
 [package.defconfig]
-"ipados-17.7.11-21H461" = "huanxian_defconfig"
+"ipados-17.7.11-21H461" = "odin_defconfig"
 
 [payload.adt]
 # Must match the ADT identity of the selected OS profile; confirm with ./unixnu status --json.

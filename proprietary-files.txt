@@ -1,6 +1,6 @@
 # Required firmware inputs: relative path | source | SHA-256 | consumer
 #
-# Populate from the stock huanxian firmware package once FACTS.md records the confirmed
+# Populate from the stock odin firmware package once FACTS.md records the confirmed
 # partition set. Nothing extracted may be committed to a repository.
 
 # aop.mdt/.b0/.b1 | stock aop partition | REQUIRED | firmware bring-up

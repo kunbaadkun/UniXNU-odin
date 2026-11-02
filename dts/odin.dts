@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Xiaomi Mi MIX 4 board description (downstream codename "odin", SM8350 / "lahaina").
+//
+// Identity quoted from Inkypen79/kernel_xiaomi_odin@lineage-23.2,
+//   arch/arm64/boot/dts/vendor/qcom/odin-sm8350-overlay.dts:7-10
+// board:  model = "Odin based on Qualcomm Technologies, Inc SM8350"
+//         compatible = "qcom,lahaina-mtp", "qcom,lahaina", "qcom,mtp"
+//         qcom,board-id = <0x10008 0>; xiaomi,board-id = <0x7 0>
+// Xiaomi built odin on the MTP reference base, which is useful: the SM8350 BSP platform
+// ids and this board id pair should line up without inventing a new subtype.
+
+/dts-v1/;
+/include/ "sm8350.dtsi"
+
+/ {
+    model = "Odin based on Qualcomm Technologies, Inc SM8350";
+    compatible = "xiaomi,odin", "qcom,lahaina-mtp", "qcom,lahaina", "qcom,mtp";
+    qcom,board-id = <0x10008 0>;
+    xiaomi,board-id = <0x7 0>;
+
+    // REQUIRED: replace with the value XBL writes into /memory on this exact board and SKU
+    // (8 GB or 12 GB LPDDR5, minus what the firmware carves out). The ADT generator accepts
+    // exactly one enabled memory node with a single reg tuple, so this is a hard input.
+    // Read on device: dtc -I fs -O dts /proc/device-tree | grep -A2 'memory@'
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0 0x80000000 0x2 0x0>;
+    };
+
+    // REQUIRED: cont_splash / qcom,cont-splash region for the odin panel, and the PIL
+    // reservations (ADSP, SLPI, CDSP, modem, WLAN, GPU zap). The vendor reserved-memory
+    // node in lahaina.dtsi is empty; these are supplied by XBL plus display includes.
+    // Until they are quoted, no reservation is claimed here.
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+    };
+};
+
+// Kryo 680: four 1.8 GHz parts on freq-domain 0, three 2.42 GHz on domain 1, one
+// 2.995 GHz prime on domain 2 (lahaina.dtsi:69,93,112,131,150,169,188,207).
+// Treat the domain-0 quartet as the E cluster and the rest as P, mirroring the
+// scheduler's view; confirm by measuring after the first boot.
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "E"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };
+
+// Board facts already quoted from odin-sm8350.dtsi, kept as comments until their drivers
+// exist for SM8350 (see FACTS.md, "Shared-support gaps"):
+//
+//   touch      fts@0 on &qupv3_se11_spi, compatible = "st,spi", reg = <0x0>,
+//              interrupts = <&tlmm 23 0x2008>, spi-max-frequency = <7000000>,
+//              avdd-supply = <&touch_avddsource_vreg>, vdd-supply = <&L2C>,
+//              panel = <&dsi_k8_42_02_0a_dsc_cmd>,
+//              pinctrl active = <&mi_ts_active>, suspend = <&ts_int_suspend &ts_reset_suspend>
+//              (odin-sm8350.dtsi:81-112, plus the "xiaomi-touch" wrapper at :22-26)
+//
+//   display    panel phandle dsi_k8_42_02_0a_dsc_cmd (DSC, command mode); supply nodes
+//              display_prim_vddi and display_prim_vddd defined in odin-sm8350.dtsi:36-46
+//
+//   input misc hall_key on <&tlmm 80 GPIO_ACTIVE_LOW> (gpio_keys, odin-sm8350.dtsi:12-19)
+//
+//   fingerprint goodix,fingerprint with reset <&tlmm 39> and irq <&tlmm 38> — out of scope
+//
+// Not enabled here yet: &gic stays enabled as the SoC interrupt controller; ufs, gpu, dsi,
+// spi and pci nodes are added to sm8350.dtsi as their addresses are quoted.
+
+&gic { status = "okay"; };
