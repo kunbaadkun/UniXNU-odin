@@ -29,11 +29,11 @@
  * 0x210, RBBM_STATUS3 0x213), arch/arm64/boot/dts/vendor/qcom/lahaina.dtsi (GPUCC, kgsl_smmu and
  * the GDSC nodes) and the Adreno SMMU stream id from its `iommus = <&kgsl_smmu 0x5 0x400>`.
  *
- * What is deliberately absent: the GPU source-clock **vote** word. The SM8550 port reads bits 15
- * and 16 of GCC+0x52000 for its GPLL pair; this port has no verified bit assignment for SM8350,
- * and a bit read through the wrong mask looks exactly like a bit read through the right one. The
- * AHB branch and the two power domains are enough to decide whether a block is awake, so the vote
- * page is not mapped here at all.
+ * The vote page is mapped, because it was verified rather than assumed: gcc-lahaina.c:2248-2270
+ * votes gcc_gpu_gpll0_clk_src at enable_reg 0x52000 mask BIT(15) and gcc_gpu_gpll0_div_clk_src at
+ * BIT(16) - the same word and the same bits the SM8550 port uses. An unverified bit would have
+ * stayed unread, since a bit decoded through the wrong mask looks identical to one decoded through
+ * the right one.
  */
 #ifndef ODIN_GPU_POWER_BOARD_H
 #define ODIN_GPU_POWER_BOARD_H
@@ -49,9 +49,15 @@
 #define OGP_GPU_BASE 0x03d00000ULL       /* [V] gfx node first tuple, 0x3d00000/0x40000 */
 #define OGP_GPU_WINDOW 0x00001000u       /* one page covers RBBM_STATUS and STATUS3 */
 #define OGP_GCC_GPU_PAGE 0x00071000ULL   /* [V] the GPU branch page inside GCC, mapped separately */
+#define OGP_GCC_VOTE_PAGE 0x00052000ULL  /* [V] the shared vote page, GCC + 0x52000 = 0x152000, where the GPU
+                                          * source clocks are voted: gcc_gpu_gpll0_clk_src is
+                                          * enable_reg 0x52000 mask BIT(15) and
+                                          * gcc_gpu_gpll0_div_clk_src BIT(16) (gcc-lahaina.c:2248-2270).
+                                          * Same word and same bits as the SM8550 port uses, which is
+                                          * why this page is mapped here rather than left unread. */
 #define OGP_GCC_PAGE_SIZE 0x00001000u
 
-enum ogp_window { OGP_W_GCC = 0, OGP_W_GPUCC, OGP_W_SMMU, OGP_W_GPU, OGP_WINDOW_COUNT };
+enum ogp_window { OGP_W_GCC = 0, OGP_W_GCC_VOTE, OGP_W_GPUCC, OGP_W_SMMU, OGP_W_GPU, OGP_WINDOW_COUNT };
 
 /* ---- GPUCC registers, relative to OGP_GPUCC_BASE ------------------------------ */
 #define OGP_CC_AHB 0x1078u               /* [V] gpucc-lahaina.c:261-268 gpu_cc_ahb_clk */
@@ -69,7 +75,11 @@ enum ogp_window { OGP_W_GCC = 0, OGP_W_GPUCC, OGP_W_SMMU, OGP_W_GPU, OGP_WINDOW_
 #define OGP_CBCR_CLK_OFF (1u << 31)      /* [V] BRANCH_CLK_OFF; a running branch reads 0 here */
 
 /* ---- GCC --------------------------------------------------------------------- */
-#define OGP_GCC_GPU_CFG_AHB 0x0004u      /* [V] gcc-lahaina.c gcc_gpu_cfg_ahb_clk at GCC+0x71004 */
+#define OGP_GCC_GPU_CFG_AHB 0x0004u      /* [V] gcc-lahaina.c:2232-2241, 0x71004 */
+#define OGP_GCC_GPU_MEMNOC 0x000cu       /* [V] :2295-2304 at GCC+0x7100c; SM8550 puts this branch at 0x71010 */
+#define OGP_GCC_GPU_SNOC_DVM 0x0018u     /* [V] :2311-2318 at GCC+0x71018, the same offset SM8550 uses */
+#define OGP_VOTE_GPU_GPLL0 (1u << 15)    /* [V] :2251 */
+#define OGP_VOTE_GPU_GPLL0_DIV (1u << 16) /* [V] :2268 */
 
 /* ---- Adreno registers, byte offsets in the GPU window ------------------------ */
 #define OGP_RBBM_STATUS 0x840u           /* [V] a6xx_reg.h:139, dword 0x210 times four */
@@ -122,12 +132,17 @@ struct ogp_report {
     struct ogp_stage_result stage[OGP_STAGE_COUNT];
     unsigned reads[OGP_WINDOW_COUNT];
     uint32_t smmu_id0, smmu_id1, smmu_id2, gfsr;
+    uint32_t vote_word;          /* GCC + 0x52000, read raw for the record */
+    int source_voted;            /* both GPU source bits set in that word */
     int gpu_is_up, smmu_is_up;   /* what the first boot should confirm, for the record */
 };
 
 /* Pure decoders, so the hardware-gating nuance can be asserted without hardware. */
 int ogp_branch_on(uint32_t cbcr);
 int ogp_gdsc_on(uint32_t gdscr);
+/* A vote word is not a branch register: it holds one bit per requestor and has no halt bit, so
+ * the only question is whether the bit is set. */
+int ogp_vote_on(uint32_t vote_word, uint32_t bit);
 
 void ogp_run(struct ogp_io io, struct ogp_report *out);
 

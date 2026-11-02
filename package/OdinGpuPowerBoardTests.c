@@ -15,7 +15,8 @@
 #define BR_GATED 0x80000001u         /* enabled request, hardware-stopped: the measured nuance */
 
 static struct {
-    uint32_t gcc[2], gpucc[0x5004 / 4 + 1], smmu[0xc00 / 4 + 8 * 129];
+    uint32_t gcc[OGP_GCC_GPU_SNOC_DVM / 4 + 1], vote[1];
+    uint32_t gpucc[0x5004 / 4 + 1], smmu[0xc00 / 4 + 8 * 129];
     uint32_t gpu[OGP_RBBM_STATUS3 / 4 + 1];
     int fail_window[OGP_WINDOW_COUNT];
     unsigned reads[OGP_WINDOW_COUNT];
@@ -32,7 +33,8 @@ static void reset(void)
 static uint32_t *slot(enum ogp_window w, uint32_t off)
 {
     switch (w) {
-        case OGP_W_GCC:  return &m.gcc[off / 4];      /* only 0x0004 is defined here */
+        case OGP_W_GCC:  return &m.gcc[off / 4];
+        case OGP_W_GCC_VOTE: return &m.vote[off / 4];
         case OGP_W_GPUCC: return &m.gpucc[off / 4];
         case OGP_W_SMMU: return &m.smmu[off / 4];
         default: return &m.gpu[off / 4];
@@ -56,7 +58,10 @@ static struct ogp_io io_of(void)
 
 static void power_all(void)
 {
-    m.gcc[1] = BR_ON;                       /* offset 0x4 */
+    m.gcc[OGP_GCC_GPU_CFG_AHB / 4] = BR_ON;
+    m.gcc[OGP_GCC_GPU_MEMNOC / 4] = BR_ON;
+    m.gcc[OGP_GCC_GPU_SNOC_DVM / 4] = BR_ON;
+    m.vote[0] = OGP_VOTE_GPU_GPLL0 | OGP_VOTE_GPU_GPLL0_DIV;
     m.gpucc[OGP_CC_CX_GDSCR / 4] = CAVES;
     m.gpucc[OGP_CC_GX_GDSCR / 4] = CAVES;
     m.gpucc[OGP_CC_CX_GMU / 4] = BR_ON;
@@ -87,6 +92,14 @@ int main(void)
     check(!ogp_branch_on(0x80000000u), "a halted branch with no request is off");
     check(ogp_gdsc_on(CAVES) && !ogp_gdsc_on(OGP_GDSC_SW_COLLAPSE) && !ogp_gdsc_on(0u),
           "only PWR_ON means powered");
+    check(ogp_vote_on(OGP_VOTE_GPU_GPLL0, OGP_VOTE_GPU_GPLL0) &&
+          !ogp_vote_on(OGP_VOTE_GPU_GPLL0, OGP_VOTE_GPU_GPLL0_DIV),
+          "a vote word is decoded by bit, with no halt bit involved");
+    check(OGP_VOTE_GPU_GPLL0 == (1u << 15) && OGP_VOTE_GPU_GPLL0_DIV == (1u << 16) &&
+          ogp_window_base(OGP_W_GCC_VOTE) == 0x00152000ULL,
+          "the GPU source votes are word 0x52000 bits 15 and 16, the same placement SM8550 uses");
+    check(OGP_GCC_GPU_MEMNOC == 0x000cu && OGP_GCC_GPU_SNOC_DVM == 0x0018u,
+          "while the memnoc branch moved between generations, 0x7100c against SM8550's 0x71010");
     check(ogp_window_base(OGP_W_GCC) == 0x00171000ULL,
           "the GPU branch page of GCC is at 0x171000, the same placement the SM8550 port uses");
     check(ogp_window_base(OGP_W_GPUCC) == 0x03d90000ULL && ogp_window_size(OGP_W_GPUCC) == 0xa000u,
@@ -106,15 +119,17 @@ int main(void)
     run(&r);
     check(r.stage[OGP_S_AHB].state == OGP_DONE && r.stage[OGP_S_AHB].present == 0,
           "the AHB branch reads off");
-    check(r.reads[OGP_W_GCC] == 1u, "exactly one read happened");
+    check(r.reads[OGP_W_GCC] == 3u && r.reads[OGP_W_GCC_VOTE] == 1u,
+          "the branch page and the vote page are read, and nothing else");
     check(r.reads[OGP_W_GPUCC] == 0u && r.reads[OGP_W_GPU] == 0u && r.reads[OGP_W_SMMU] == 0u,
           "no dependent window was touched while the branch was off");
+    check(r.source_voted == 0 && r.vote_word == 0u, "with no vote recorded on a dead source");
     for (unsigned i = OGP_S_CX; i < OGP_STAGE_COUNT; i++)
         check(r.stage[i].state == OGP_SKIPPED_PREREQ, "and every later stage says why");
 
     /* ---- 2. hardware-gated is still not running ----------------------------- */
     reset();
-    m.gcc[1] = BR_GATED;
+    m.gcc[OGP_GCC_GPU_CFG_AHB / 4] = BR_GATED;
     run(&r);
     check(r.reads[OGP_W_GPUCC] == 0u && r.stage[OGP_S_CX].state == OGP_SKIPPED_PREREQ,
           "an enabled-but-halted branch does not open the chain");

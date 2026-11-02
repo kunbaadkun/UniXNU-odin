@@ -17,12 +17,18 @@ int ogp_gdsc_on(uint32_t gdscr)
     return (gdscr & OGP_GDSC_PWR_ON) != 0;      /* [V] gdsc.c PWR_ON_MASK */
 }
 
+int ogp_vote_on(uint32_t vote_word, uint32_t bit)
+{
+    return (vote_word & bit) != 0;
+}
+
 static const struct {
     const char *name;
     uint64_t base;
     uint32_t size;
 } windows[OGP_WINDOW_COUNT] = {
     { "gcc-gpu-page", OGP_GCC_BASE + OGP_GCC_GPU_PAGE, OGP_GCC_PAGE_SIZE },
+    { "gcc-vote-page", OGP_GCC_BASE + OGP_GCC_VOTE_PAGE, OGP_GCC_PAGE_SIZE },
     { "gpucc", OGP_GPUCC_BASE, OGP_GPUCC_SIZE },
     { "kgsl-smmu", OGP_SMMU_BASE, OGP_SMMU_GR0_SIZE },
     { "gfx", OGP_GPU_BASE, OGP_GPU_WINDOW },
@@ -78,6 +84,14 @@ void ogp_run(struct ogp_io io, struct ogp_report *r)
     r->stage[OGP_S_AHB].value = ahb;
     ahb_on = ogp_branch_on(ahb);
     r->stage[OGP_S_AHB].present = ahb_on;
+    /* The source-clock votes and the two noc branches share this page's meaning: they are read
+     * whatever the branch says, because a missing vote is the finding, not a reason to stop. */
+    if (!rd(io, r, OGP_W_GCC, OGP_GCC_GPU_MEMNOC, &v)) r->stage[OGP_S_AHB].s2cr = v;
+    if (!rd(io, r, OGP_W_GCC, OGP_GCC_GPU_SNOC_DVM, &v)) r->stage[OGP_S_AHB].extra = v;
+    if (!rd(io, r, OGP_W_GCC_VOTE, 0u, &r->vote_word)) {
+        r->source_voted = ogp_vote_on(r->vote_word, OGP_VOTE_GPU_GPLL0) &&
+                          ogp_vote_on(r->vote_word, OGP_VOTE_GPU_GPLL0_DIV);
+    }
     if (!ahb_on) {
         for (unsigned i = OGP_S_CX; i < OGP_STAGE_COUNT; i++) skipped(r, i);
         return;

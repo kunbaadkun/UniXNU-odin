@@ -516,9 +516,14 @@ The GDSC row is a structural difference, not a numeric one: `gpucc-lahaina.c` de
 `struct gdsc` at all, because on SM8350 the power domains are `qcom,gdsc` nodes in the device tree
 with absolute addresses (0x3d9106c, 0x3d9100c) - which is what `dts/sm8350.dtsi` already carries.
 
-Also deliberately absent: the GPU source-clock **vote** word. The SM8550 port interprets bits 15
-and 16 of GCC+0x52000; this port has no verified assignment for SM8350, and a bit read through the
-wrong mask looks exactly like one read through the right one, so the page is not even mapped here.
+The GPU source-clock votes *are* read, and only because they were checked first:
+`gcc_gpu_gpll0_clk_src` is `enable_reg = 0x52000, enable_mask = BIT(15)` and
+`gcc_gpu_gpll0_div_clk_src` is BIT(16) (gcc-lahaina.c:2248-2270) — the same word and the same bits
+the SM8550 port uses, so this is one case where the generations agree. Two lines below them,
+`gcc_gpu_memnoc_gfx_clk` sits at 0x7100c where SM8550 has 0x71010, and `gcc_gpu_snoc_dvm_gfx_clk`
+matches at 0x71018: agreement in one place is not evidence of agreement in the next. An unverified
+bit stays unread, because a bit decoded through the wrong mask looks exactly like one decoded
+through the right one.
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/gpub-tests package/OdinGpuPowerBoard.c package/OdinGpuPowerBoardTests.c
