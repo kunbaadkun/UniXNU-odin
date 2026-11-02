@@ -17,6 +17,8 @@ cc -std=c11 -Wall -Wextra -Werror -o "$out/fts-protocol-tests" \
    "$here/FtsProtocol.c" "$here/FtsProtocolTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/odin-clock-tests" \
    "$here/OdinClocks.c" "$here/OdinClocksTests.c"
+cc -std=c11 -Wall -Wextra -Werror -o "$out/otr-tests" \
+   "$here/OdinTouchReport.c" "$here/OdinTouchReportTests.c" "$here/FtsProtocol.c"
 cc -std=c11 -Wall -Wextra -Werror -include stdio.h -include string.h -o "$out/odr-tests" \
    "$here/OdinReservations.c" "$here/OdinReservationsTests.c"
 
@@ -25,4 +27,5 @@ run touch-bus      "$out/odin-touch-bus-tests"
 run fts-protocol   "$out/fts-protocol-tests"
 run clocks         "$out/odin-clock-tests"
 run reservations   "$out/odr-tests"
+run touch-report   "$out/otr-tests"
 exit $status
