@@ -155,6 +155,70 @@ The component catalog lists SM8550/`sheng` implementations only. For this board:
 | SPI/I2C host | `QcomGeniSpi` | verify GENI revision on SM8350 |
 | OS profile | `ipados-17.7.11-21H461` | first target; `arm64e` (26/27) deferred |
 
+## Reserved memory, quoted from the vendor tree
+
+`lahaina.dtsi` carries a placeholder `/memory` (`reg = <0 0 0 0>`, line 40) that XBL fills,
+so DRAM size is still a device input. The reservations themselves are static
+(`lahaina.dtsi:293-522`) and now live in `sm8350.dtsi`:
+
+| Region | Base / size | Note |
+| --- | --- | --- |
+| hyp_mem | 0x80000000 / 0x600000 | first thing in DRAM, no-map |
+| xbl_aop_mem | 0x80600000 / 0x260000 | |
+| cmd_db | 0x80860000 / 0x20000 | `qcom,cmd-db` |
+| xbl_uefi_log | 0x80880000 / 0x14000 | firmware log, useful for the QR exporter |
+| smem_mem | 0x80900000 / 0x200000 | |
+| cpucp_fw_mem | 0x80b00000 / 0x100000 | |
+| cdsp_secure_heap | 0x80c00000 / 0x4600000 | |
+| pil_camera / video / cvp | 0x85200000 / 0x85700000 / 0x85c00000, 0x500000 each | |
+| pil_adsp | 0x86100000 / 0x3900000 | |
+| pil_slpi | 0x89a00000 / 0x2f00000 | |
+| pil_cdsp | 0x8c900000 / 0x1e00000 | |
+| pil_ipa_fw / gsi | 0x8e700000 / 0x8e710000, 0x10000 + 0xa000 | |
+| pil_gpu | 0x8e71a000 / 0x2000 | **a660_zap**, PAS id 13 |
+| pil_spss | 0x8e800000 / 0x100000 | |
+| pil_modem | 0x8f000000 / 0x10000000 | 256 MiB window, out of scope |
+| removed_mem | 0xd8800000 / 0xa000000 | |
+| cont_splash | 0xea600000 / 0x2300000 | `label = "cont_splash_region"` |
+
+Panel geometry from the vendor panel file is **1080x2400** (not the 2560x1080 the marketing
+sheet implies): timing@0 is 60 Hz with hfp 40 / hbp 20 / hs 10 / vbp 2000 / vfp 2704 /
+clk 1100000000, and 90 Hz and 120 Hz timings only change vertical porch
+(vbp 1000/vfp 1336 and vbp 500/vfp 652). Backlight is DCS-controlled, range 2..4095,
+TE on `<&tlmm 82>`, reset on `<&tlmm 24>`, topology `<1 1 1>`, second DSI controller
+disabled on this board.
+
+Wi-Fi is `qcom,cnss-qca6490` (Wi-Fi 6, ath11k class) on pcie0, with wlan-en gpio 64,
+bt-en gpio 65, sw-ctrl gpio 153; odin disables pcie1, and the tree oddly enables `wil6210`
+under that disabled port. The Bluetooth node shares the tcs window but its UART parent is
+not in these files.
+
+## The arm-io window constraint (found by validation, not by reading docs)
+
+`scripts/unixnu/devicetree.py` builds `/arm-io` from every node carrying `unixnu,adt-name`:
+base = lowest translated register aligned down to 16 MiB, and **it refuses a zero base**.
+On SM8350 four things sit in the first 16 MiB and therefore cannot be exported as-is:
+ipcc 0x408000, the debug UART 0x98c000, GENI SE11 SPI 0xa8c000 (the touch bus) and the GPU
+RDPM windows 0x634000/0x636000. The CoreSight trace window at 0x69000000 is exported-capable
+but would stretch the map, so it is left out with the RDPM pair. PCIe and Wi-Fi follow the
+sheng pattern instead: no exported register, resources owned by a runtime probe. Consequence
+for planning: the touch driver needs either a translated child bus with `ranges` or a
+platform-expert-supplied address — this is a design decision, not a data gap.
+
+With everything enabled the window is base 0x1000000, size 0x17000000 (368 MiB) across
+11 exported nodes, and ADT generation succeeds.
+
+## Verification actually run
+
+```sh
+dtc -I dts -O dtb -i ../UniXNU-sm8350-common/dts -o /tmp/board.dtb dts/odin.dts      # 0 errors
+scripts/make-adt.py --dtb /tmp/board.dtb --os-profile profiles/os/ipados-17.7.11-21H461/profile.toml \
+  --board ../UniXNU-odin/board.toml --unique-chip-id <test seed> --output /tmp/odin.adt
+  # board as committed (gic only): 13936 bytes
+  # all 11 nodes enabled:            16708 bytes, arm-io 0x1000000 + 0x17000000
+python3 scripts/porting-record.py check --device ../UniXNU-odin                       # 13 areas
+```
+
 ## Decisions recorded
 
 - First OS target is `ipados-17.7.11-21H461`, the only profile every needed component lists
