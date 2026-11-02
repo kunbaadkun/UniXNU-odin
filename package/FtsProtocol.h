@@ -86,7 +86,12 @@
 #define FTS_DCHIP_ID_1         0x40u   /* [V] same */
 
 /* ---- events ------------------------------------------------------------------ */
-#define FTS_EVT_CONTROLLER_READY 0x03u /* [V] ftsSoftware.h:274 */
+#define FTS_EVT_NOEVENT            0x00u /* [V] ftsSoftware.h:273, terminates a FIFO batch */
+#define FTS_EVT_CONTROLLER_READY 0x03u /* [V] ftsSoftware.h:274, issued after a system reset */
+#define FTS_EVT_STATUS_UPDATE    0x43u /* [V] :278 */
+#define FTS_EVT_USER_REPORT      0x53u /* [V] :279 */
+#define FTS_EVT_DEBUG            0xE3u /* [V] :280 */
+#define FTS_EVT_ERROR            0xF3u /* [V] :281, the driver runs its error handler on it */
 #define FTS_EVT_ENTER_POINT      0x13u /* [V] lines 275-277 */
 #define FTS_EVT_MOTION_POINT     0x23u
 #define FTS_EVT_LEAVE_POINT      0x33u
@@ -108,6 +113,21 @@
 #define FTS_READY_POLL_MS       100u    /* [V] GENERAL_TIMEOUT, 3 attempts (RETRY_SYSTEM_RESET) */
 #define FTS_READY_ATTEMPTS      3
 #define FTS_SYS_INFO_SIZE       208u    /* [V] ftsCore.c:526-534 */
+
+/* Scan mode selector values. [V] ftsSoftware.h:86-89, used by setScanMode (ftsCore.c:338).
+ * The third byte is the per-feature enable mask, so 0x01 is "sensing on" and 0x00 "sensing off"
+ * exactly as fts.c:1277-1307, 1732-1734 and 5553-5556 use them. */
+#define FTS_SCAN_MODE_ACTIVE     0x00u  /* [V] ftsSoftware.h:86 */
+#define FTS_SCAN_MODE_LOW_POWER  0x01u  /* [V] :87 */
+#define FTS_SCAN_MODE_JIG_1      0x02u  /* [V] :88 */
+#define FTS_SCAN_MODE_LOCKED     0x03u  /* [V] :89 */
+#define FTS_SCAN_ENABLE_SENSING  0x01u
+#define FTS_SCAN_DISABLE_SENSING 0x00u
+
+/* Event dispatch: the controller's first byte is the id, and the handler index is its high nibble
+ * ([V] fts.c:4846-4855, which also stops the batch at EVT_ID_NOEVENT). */
+#define FTS_EVENT_ID(byte)       ((byte) & 0xF0u)
+#define FTS_EVENT_INDEX(byte)    ((byte) >> 4)
 #define FTS_WRITE_CHUNK         1024u   /* [V] ftsHardware.h:50-58 */
 #define FTS_READ_CHUNK          1024u
 #define FTS_DMA_CHUNK           32u     /* [V] fillFlash DMA_CHUNK */
@@ -188,6 +208,8 @@ int fts_fifo_read_events(struct fts_bus *bus, uint8_t *events, unsigned max_even
 
 /* Sequence steps quoted from the driver. */
 int fts_spi4_mode_set(struct fts_bus *bus);
+/* Set the scan mode with the vendor's own frame; low power takes a two-byte command. */
+int fts_scan_mode_set(struct fts_bus *bus, uint8_t mode, uint8_t settings);
 int fts_clear_interrupt(struct fts_bus *bus);
 int fts_read_chip_id(struct fts_bus *bus, uint8_t *id0, uint8_t *id1);
 int fts_system_reset(struct fts_bus *bus, uint8_t boot_mode);

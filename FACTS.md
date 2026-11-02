@@ -261,7 +261,8 @@ Implemented and host-tested in `package/FtsProtocol.{h,c}`: hardware register an
 with the dummy-byte rule, FIFO event read with the remaining count in byte 7, `spi4_mode_set`
 (five writes in the vendor's order), interrupt clear as the exact raw frame
 `{0xFA,20,00,00,29,02}`, system reset (`0x81` boot-from-flash, `0x01` hold M3), controller-ready
-wait (100 ms × 3), sys-info read (208 bytes at framebuffer address 0), `.ftb` header validation
+wait (matched on the whole byte, see the bring-up section below), sys-info read (208 bytes at
+framebuffer address 0), `setScanMode` (`{0xA0,mode,settings}`, two bytes in low power), `.ftb` header validation
 with the target-chip check and section arithmetic, the CX/config start-word derivation from the
 page counts at offset 280, CRC-8 polynomial 0x9B, and the super-resolution point decode.
 
@@ -463,10 +464,45 @@ contact frame through an IOHIDDevice. So for odin:
   download, frame read) is new work in both stages, and `ShengNovatekTouch` cannot be reused
   beyond its transport-callback contract.
 
-Remaining required inputs for the touch path: the four SPI pin numbers from the
-`qupv3_se11_spi_active` group, the SM8350 GCC base with its vote/halt offsets for
-`GCC_QUPV3_WRAP1_S3_CLK` and the two AHB clocks, the sensor matrix geometry decoded from the
-`fts,*` filter arrays, and the TLMM register layout for this generation.
+Resolved since that decision was written: the SPI pin numbers (gpio48/49/50 with CS on gpio51,
+from the `qupv3_se11_spi_active` group and the odin override), the GCC base with the S3 vote bit and
+halt offsets, and the TLMM layout for this generation (per-pin block, `mux` in bits[5:2]). Still
+open: the sensor matrix geometry behind the `fts,*` filter arrays, which only changes the
+*x/y-max* sanity limits, and the measured orientation.
+
+## Touch bring-up order, verified against the vendor driver
+
+`drivers/input/touchscreen/fts_spi/` in the pinned vendor tree was read directly for the sequence,
+because the order is the part no single primitive carries:
+
+| Step | Source | What it fixes |
+| --- | --- | --- |
+| interrupts down, reset line low 10 ms, high | ftsCore.c:93-110 | the reset is not a register write when a GPIO exists |
+| poll the FIFO for the ready event, whole-byte `0x03` | ftsCore.c:119-121, 237 | see the bug below |
+| on a *failed* reset only: SPI4 mode, `msleep(1)`, chip id up to 3 tries with `msleep(10)` | fts.c:5425-5450 | the chip id is the "is anything attached" probe, not a first step |
+| identity match after a failed reset means panel present, firmware absent | fts.c:5438-5447 | that is the flash-burn path, and the `.ftb` is still missing here |
+| healthy reset: read the 208-byte system information block | fts.c:5451-5462 | no chip id read at all on this path |
+| `setScanMode(ACTIVE, 0x01)` = `{0xA0,0x00,0x01}`, `0x00` to stop, low power is a 2-byte frame | ftsCore.c:338-355, ftsSoftware.h:86-89 | the sensing enable/disable |
+| batch: walk `remaining + 1` records, stop at `EVT_ID_NOEVENT`, dispatch on `byte >> 4` | fts.c:4836-4855 | which handler a byte reaches |
+| an unsolicited `0x03` mid-wait means the IC reset itself | ftsCore.c:237-243 | the pipeline must re-bring-up, not re-poll |
+
+**The bug this caught.** The protocol layer had been matching the ready event with
+`(events[0] >> 4) == 0x03`, i.e. accepting the byte `0x30`. The high nibble is the *dispatch index*
+(fts.c:4849), while the id itself is the whole byte (ftsCore.c:237). `0x30` is a leave-point event,
+so a successful reset would have been reported as a timeout - and `0x03`, the only byte that means
+ready, would never have matched. `FtsProtocol.c` now compares the byte, and `FtsProtocolTests.c`
+asserts both directions: the real byte is accepted, the shifted one is not.
+
+While wiring the pipeline, two more defects of the same class came out: a bus failure inside the
+ready poll was being reported as a timeout (which hides a broken serial engine behind a reset that
+merely looks slow), and the pipeline could start sensing on a controller that had never announced
+itself. Both are now refused, and asserted.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/otp-tests \
+   package/OdinTouchPipeline.c package/FtsProtocol.c package/OdinTouchReport.c package/OdinTouchPipelineTests.c
+touch-pipeline: all checks passed   # raw FIFO bytes in, contacts out, 10-contact ceiling, id reuse, palm mask
+```
 
 ## Decisions recorded
 

@@ -176,7 +176,7 @@ int main(void) {
 
     /* 6. FIFO read: eight bytes, remaining count from byte 7. */
     {
-        uint8_t first[8] = { (uint8_t)(FTS_EVT_CONTROLLER_READY << 4), 0, 0, 0, 0, 0, 0, 0 };
+        uint8_t first[8] = { FTS_EVT_CONTROLLER_READY, 0, 0, 0, 0, 0, 0, 0 };
         uint8_t events[8];
         unsigned remaining = 99;
         script_reset();
@@ -193,10 +193,44 @@ int main(void) {
 
     /* 7. Controller-ready wait succeeds on the matching event id. */
     {
-        uint8_t ready[8] = { (uint8_t)(FTS_EVT_CONTROLLER_READY << 4), 0, 0, 0, 0, 0, 0, 0 };
+        uint8_t ready[8] = { FTS_EVT_CONTROLLER_READY, 0, 0, 0, 0, 0, 0, 0 };
         script_reset();
         script_reply(ready, sizeof ready, 1);
         check(fts_wait_controller_ready(&g_bus) == FTS_OK, "ready event accepted");
+    }
+
+    /* 7b. The id is a whole byte. A 0x30 byte has the same high nibble but is a leave-point
+     * event, and accepting it would let the driver finish a reset before the controller was up. */
+    {
+        uint8_t shifted[8] = { (uint8_t)(FTS_EVT_CONTROLLER_READY << 4), 0, 0, 0, 0, 0, 0, 0 };
+        script_reset();
+        script_reply(shifted, sizeof shifted, 1);
+        g_sticky_response = 1;            /* every one of the 300 polls sees the same wrong byte */
+        check(fts_wait_controller_ready(&g_bus) == FTS_ERR_TIMEOUT,
+              "a shifted controller-ready byte is not accepted as ready");
+        g_sticky_response = 0;
+    }
+    {
+        /* [V] fts.c:4846-4855: the dispatch index is the high nibble, 0x13 enter -> 1, 0x33 leave
+         * -> 3, and the low nibble is the constant point marker 3. */
+        check(FTS_EVENT_ID(FTS_EVT_ENTER_POINT) == 0x10u && FTS_EVENT_INDEX(FTS_EVT_ENTER_POINT) == 1u,
+              "enter point dispatches to handler 1");
+        check(FTS_EVENT_INDEX(FTS_EVT_MOTION_POINT) == 2u && FTS_EVENT_INDEX(FTS_EVT_LEAVE_POINT) == 3u,
+              "motion and leave dispatch to 2 and 3");
+        check(FTS_EVENT_INDEX(FTS_EVT_NOEVENT) == 0u, "no event is index 0, the batch terminator");
+    }
+    /* 7c. Scan mode frames, including the short low-power form. */
+    {
+        script_reset();
+        check(fts_scan_mode_set(&g_bus, FTS_SCAN_MODE_ACTIVE, FTS_SCAN_ENABLE_SENSING) == FTS_OK,
+              "sensing on");
+        const uint8_t want_on[] = { FTS_CMD_SCAN_MODE, 0x00, 0x01 };
+        check(g_log_len[0] == 3 && memcmp(g_log[0], want_on, 3) == 0, "active mode is three bytes");
+        script_reset();
+        check(fts_scan_mode_set(&g_bus, FTS_SCAN_MODE_LOW_POWER, 0) == FTS_OK, "low power accepted");
+        check(g_log_len[0] == 2, "low power is sent as two bytes, without the settings byte");
+        script_reset();
+        check(fts_scan_mode_set(&g_bus, 0x04, 0) == FTS_ERR_PARAM, "an unknown selector refuses");
     }
 
     /* 8. Sys info read: 208 bytes past a dummy, framebuffer opcode. */

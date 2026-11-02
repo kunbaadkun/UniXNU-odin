@@ -163,6 +163,26 @@ int fts_clear_interrupt(struct fts_bus *bus) {
     return fts_write_hw_reg(bus, FTS_REG_IER, &value, 1);
 }
 
+int fts_scan_mode_set(struct fts_bus *bus, uint8_t mode, uint8_t settings) {
+    /* [V] ftsCore.c:338-355: u8 cmd[3] = { FTS_CMD_SCAN_MODE, mode, settings } and the frame is
+     * two bytes only for SCAN_MODE_LOW_POWER. The vendor writes it with one send, no read phase. */
+    uint8_t cmd[3];
+    size_t size = 3;
+    if (mode > FTS_SCAN_MODE_LOCKED) {
+        return FTS_ERR_PARAM;
+    }
+    cmd[0] = FTS_CMD_SCAN_MODE;
+    cmd[1] = mode;
+    cmd[2] = settings;
+    if (mode == FTS_SCAN_MODE_LOW_POWER) {
+        size = 2;
+    }
+    if (bus->xfer == NULL) {
+        return FTS_ERR_BUS;
+    }
+    return bus->xfer(bus->ctx, cmd, NULL, size, 0) == 0 ? FTS_OK : FTS_ERR_BUS;
+}
+
 int fts_spi4_mode_set(struct fts_bus *bus) {
     int ret;
     /* [V] fts.c:5343-5415, in this order, with a millisecond sleep at the end. */
@@ -209,7 +229,17 @@ int fts_wait_controller_ready(struct fts_bus *bus) {
     for (unsigned attempt = 0; attempt < FTS_READY_ATTEMPTS; attempt++) {
         for (unsigned elapsed = 0; elapsed < FTS_READY_POLL_MS; elapsed++) {
             int count = fts_fifo_read_events(bus, events, 1, &remaining);
-            if (count >= 1 && (events[0] >> 4) == FTS_EVT_CONTROLLER_READY) {
+            /* [V] ftsCore.c:237 readData[0] == EVT_ID_CONTROLLER_READY, a whole-byte compare:
+             * the ids are 0x00/0x03/0x13/0x23/0x33/... and only the *dispatch* index is the high
+             * nibble (fts.c:4849 eventId = evt_data[0] >> 4). A masked or shifted controller id
+             * would never match and the reset would look like a timeout. */
+            /* A bus failure is not an idle controller. Returning a timeout here would hide a
+             * broken serial engine behind a reset that merely looks slow, and the vendor only
+             * keeps polling while the read itself succeeded. [V] ftsCore.c:213-215. */
+            if (count < 0) {
+                return count;
+            }
+            if (count >= 1 && events[0] == FTS_EVT_CONTROLLER_READY) {
                 return FTS_OK;
             }
             if (bus->delay_ms != NULL) {
