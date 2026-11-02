@@ -52,7 +52,10 @@ int main(void) {
     /* The board still refuses to proceed while SM8350-specific inputs are missing. */
     check(tb_inputs_complete() == 0, "touch inputs must still report incomplete");
     check(TB_GCC_BASE == 0ULL, "GCC base stays a required input until gcc-lahaina.c is quoted");
-    check(TB_MATRIX_X == 0, "sensor matrix stays required until the fts filters are decoded");
+    check(TB_AXIS_X_MAX == 10800u && TB_AXIS_Y_MAX == 24000u, "odin reports a ten times panel space");
+    check(TB_AXIS_SCALE * TB_PANEL_X == TB_AXIS_X_MAX && TB_AXIS_SCALE * TB_PANEL_Y == TB_AXIS_Y_MAX,
+          "axis space is exactly ten times the panel geometry");
+    check(TB_SUPER_RESOLUTION == 1 && TB_FW_NAME[0] == 's', "super resolution and firmware name present");
 
     /* Backlight DCS scaling: clamps at both ends and is monotonic. */
     check(db_backlight_to_dcs(0) == 0, "below minimum reads zero");

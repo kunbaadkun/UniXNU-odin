@@ -67,7 +67,9 @@ static const unsigned tb_spi_pins[TB_SPI_PIN_COUNT] = { 48, 49, 50, 51 };
 
 /* ---- controller reset / interrupt GPIOs ---------------------------------------- */
 #define TB_GPIO_IRQ 23                 /* [V] odin-sm8350.dtsi:87 interrupts = <23 0x2008> */
-#define TB_GPIO_IRQ_FLAGS 0x2008u      /* [V] same */
+#define TB_GPIO_IRQ_FLAGS 0x2008u      /* [V] odin-sm8350.dtsi:103 fts,irq-flags = <0x2008>;
+                                        * the vendor driver passes it straight to
+                                        * request_threaded_irq, i.e. IRQF_ONESHOT | level-low. */
 #define TB_GPIO_RESET 22               /* [V] odin-sm8350.dtsi:98-102 and the suspend states */
 /* Active state for these two is drive 8 mA with bias disabled; the suspend state is 2 mA with
  * pull-down. Corrects the earlier note, which read the suspend state only
@@ -183,15 +185,28 @@ static inline uint32_t tb_intr_cfg(unsigned edge_detection, int polarity_low, in
 #define TB_VDDIO_ENABLE_GPIO 42        /* [V] odin-sm8350.dtsi:36-42 display_prim_vddi */
 #define TB_VDDD_ENABLE_GPIO 83         /* [V] odin-sm8350.dtsi:44-50 display_prim_vddd */
 #define TB_TE_MUX 1u                   /* [V] gpio82 funcs {gpio, mdp_vsync} (pinctrl-lahaina.c:1732) */
-#define TB_MATRIX_X 0                  /* REQUIRED: decode the fts,* dead/edge/corner zone arrays
-                                        * (odin-sm8350.dtsi:130-158) into the sensor matrix */
-#define TB_MATRIX_Y 0                  /* REQUIRED */
-#define TB_ORIENTATION 0               /* REQUIRED: measure after the first frame */
+/* Coordinates arrive already in a ten times panel space, not raw sensor matrix units:
+ * fts,x-max = 10800 and fts,y-max = 24000 with super resolution on (odin-sm8350.dtsi:104-105,111),
+ * and the vendor clamps into that range without any scaling division (fts.c:3914-3921). The HID
+ * front end therefore divides by ten for the 1080x2400 panel and needs no matrix decode; the
+ * sensor tx/rx counts stay available only through the vendor sysfs on a running Android. */
+#define TB_AXIS_X_MAX 10800u           /* [V] the driver reports ABS maximum 10799 */
+#define TB_AXIS_Y_MAX 24000u           /* [V] reports ABS maximum 23999 */
+#define TB_AXIS_SCALE 10u              /* [V] derived: axis space is ten times the panel */
+#define TB_SUPER_RESOLUTION 1          /* [V] odin-sm8350.dtsi:111 */
+#define TB_SUPPORTS_FOD 1              /* [V] line 110; the hot zone needs fts,fod-* values */
+#define TB_FW_NAME "st_fts_k8.ftb"     /* [V] line 113 */
+#define TB_FW_THP_NAME "st_fts_k8_thp.ftb" /* [V] line 114 */
+#define TB_TP_VENDOR 0x38u             /* [V] cfg_0, line 170 */
+#define TB_TP_COLOR 0x32u              /* [V] cfg_0, line 171 */
+#define TB_MAX_TOUCHES 10u             /* [V] TOUCH_ID_MAX, fts.h:131 */
+#define TB_ORIENTATION 0               /* REQUIRED: no rotation property is set on this board;
+                                        * confirm with a real touch before fixing a value */
 
 /* True when every input a probe needs is present. Callers must refuse to touch hardware
  * while this reports missing work, instead of substituting another board's numbers. */
 static inline int tb_inputs_complete(void) {
-    return TB_GCC_BASE != 0 && TB_MATRIX_X != 0 && TB_MATRIX_Y != 0;
+    return TB_GCC_BASE != 0;
 }
 
 #endif /* ODIN_TOUCH_BOARD_H */

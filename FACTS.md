@@ -235,13 +235,57 @@ than three banks — the west/south/north names in the inherited UEFI map are re
 Now encoded as helpers in `package/OdinTouchBoard.h` (`tb_pin_ctl/io/intr_cfg`,
 `tb_drv_field`, `tb_ctl_value`, `tb_intr_cfg`) and asserted by `package/OdinBoardTests.c`.
 
+## FocalTech protocol, extracted from the driver that binds this board
+
+The controller is FTM5 generation ("V521", built for `SALIXP`), not the classic FTS4 chip: the
+opcodes are `0xFA`/`0xFB` for hardware-register write/read, `0xA6`/`0xA7` framebuffer,
+`0xA8`/`0xA9` config and `0x87` FIFO read-all — `0xD7`/`0xD6` do not exist in this driver
+(ftsHardware.h:204-217, ftsSoftware.h:56-76). Frames are `[op][address big-endian][payload]`,
+with the address 4 bytes wide for registers and 2 for memory, and **every read carries one dummy
+byte that is discarded** (ftsIO.c:650-661, 712-727). Chip identity must read `0x36 0x40`
+(ftsHardware.h:27-43, fts.c:5443).
+
+Board facts verified against this device tree: `fts,x-max = 10800`, `fts,y-max = 24000`,
+`fts,support-super-resolution = <1>`, `fts,default-fw-name = "st_fts_k8.ftb"`,
+`fts,thp-fw-name = "st_fts_k8_thp.ftb"`, `fts,tp-vendor = <0x38>`, `fts,tp-color = <0x32>`,
+`fts,irq-flags = <0x2008>` (level-low, ONESHOT, threaded), reset pulse 10 ms low
+(odin-sm8350.dtsi:100-114,170-171; ftsCore.c:109-113). Coordinates arrive in a **ten times panel
+space** with no scaling division (fts.c:3914-3921), so the HID front end divides by ten; the
+sensor matrix is not needed for touch.
+
+The vendor controller path is FIFO/PIO: `drivers/spi/spi-geni-qcom.c` moves data with
+`iowrite32_rep`/`ioread32_rep` and never touches the GPI DMA engine, so the `dmas` phandles in
+the SE node are unused. That matches the glue's default (`use_dma = 0`, polled completion).
+
+Implemented and host-tested in `package/FtsProtocol.{h,c}`: hardware register and memory reads
+with the dummy-byte rule, FIFO event read with the remaining count in byte 7, `spi4_mode_set`
+(five writes in the vendor's order), interrupt clear as the exact raw frame
+`{0xFA,20,00,00,29,02}`, system reset (`0x81` boot-from-flash, `0x01` hold M3), controller-ready
+wait (100 ms × 3), sys-info read (208 bytes at framebuffer address 0), `.ftb` header validation
+with the target-chip check and section arithmetic, the CX/config start-word derivation from the
+page counts at offset 280, CRC-8 polynomial 0x9B, and the super-resolution point decode.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -o /tmp/fts-protocol-tests package/FtsProtocol.c package/FtsProtocolTests.c
+fts protocol: all checks passed    # 30+ assertions on exact byte frames, refusals and limits
+```
+
+Not implemented yet: the flash burn sequence (`fillFlash`, page erase masks, DMA config/start and
+`wait_for_flash_ready` polling) — the constants and the exact command bytes are recorded in
+`FtsProtocol.h` for it, but the loop itself is task #10. Also open: whether this panel needs the
+firmware update at all on first bring-up, since the `.ftb` blob itself comes from the vendor
+firmware partition and is not in any repository.
+
 ## Still required, and why nothing was invented for them
+
 
 - **GCC register offsets** for `GCC_QUPV3_WRAP1_S3_CLK`, the two AHB clocks, UFS and GPU
   clocks/GDSC: the clock *names* are quoted, the offsets need `gcc-lahaina.c`, and that
   extraction is still running. `TB_GCC_BASE` stays 0 and `tb_inputs_complete()` stays false.
-- **Sensor matrix geometry**: must be decoded from the `fts,*` filter arrays
-  (odin-sm8350.dtsi:130-158) together with the FocalTech report format, still in progress.
+- **Flash burn sequence**: the erase/DMA loop, and the `.ftb` image itself, which lives only on
+  the vendor firmware partition.
+- **Panel orientation for touch**: no rotation property is set on this board, so it stays a
+  measurement rather than an assumed constant.
 - **DRAM size**: XBL-supplied, device only.
 - **Modem PIL versus DXE heap**: recorded in `uefi-odin` as an open conflict.
 
