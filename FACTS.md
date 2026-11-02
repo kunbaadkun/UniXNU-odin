@@ -313,6 +313,26 @@ that repository shares - so the SM8350 SoC tables already exist, and only odin's
 It has to be dumped from this unit's firmware; the procedure and the checks are in
 `uefi-odin/ACPI/README.md`.
 
+## GPU: the packet type was settled before any code was written
+
+The plan had assumed the A660 needed PM4 **type-3** packets, because the catalog's `AdrenoPM4`
+component covers only type 4 and 7. Reading the vendor driver says otherwise: every CP command in
+`adreno_a6xx.c` is built with `cp_type7_packet` (CP_ME_INIT at line 1008, CP_SET_PSEUDO_REGISTER at
+1120, CP_CONTEXT_SWITCH_YIELD at 1133, CP_SET_MARKER at 1255), and the encodings in
+`adreno_pm4types.h:176-203` are:
+
+- type 3: `CP_TYPE3_PKT | ((count-1) << 16) | ((opcode & 0xFF) << 8)`, with reserved bits `[7:0]`...
+  checked by `pkt_is_type3` as `(pkt & 0x80FE) == 0`;
+- type 4: an 18-bit register index plus `count` and **odd parity** bits;
+- type 7 (what a6xx uses): `count` in bits[14:0] with `parity(count)` at bit 15, `opcode` in
+  bits[22:16] with `parity(opcode)` at bit 23.
+
+So the catalog's coverage is right for this generation, and writing a type-3 path would have been
+dead code. What the builder must not skip, from the same file: `count` is the payload size
+**excluding** the header; every 64-bit GPU address is written through `cp_gpuaddr` as a low/high
+word pair; and address-writing packets are bracketed by `cp_protected_mode(0)` / `(1)`. CP_ME_INIT's
+field count is derived from an ordinal mask, so the payload length is computed, not literal.
+
 
 ## Still required, and why nothing was invented for them
 
