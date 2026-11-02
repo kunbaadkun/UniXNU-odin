@@ -208,6 +208,43 @@ platform-expert-supplied address — this is a design decision, not a data gap.
 With everything enabled the window is base 0x1000000, size 0x17000000 (368 MiB) across
 11 exported nodes, and ADT generation succeeds.
 
+## TLMM, pins and stream ids (second extraction pass, files confirmed complete)
+
+| Fact | Value | Citation |
+| --- | --- | --- |
+| TLMM node | `pinctrl@f000000`, reg 0x0F000000/0x1000000, irq GIC_SPI 208, 204 pins | lahaina.dtsi:2124-2128, pinctrl-lahaina.c:1975 |
+| Per-pin register block | `REG_BASE 0x100000`, `REG_SIZE 0x1000` ⇒ CTL at base+0x1000*id, IO +4, INTR_CFG +8, INTR_STATUS +0xc | pinctrl-lahaina.c:20-21,40-44 |
+| CTL fields | mux bits [5:2] (mux_bit 2, width derived from nfuncs=10), pull [1:0], drive [8:6], output-enable bit 9 | pinctrl-lahaina.c:45-52, pinctrl-msm.c:201,259-273 |
+| Drive encoding | `(mA/2)-1`, even values 2..16 only | pinctrl-msm.c:415-421 |
+| Interrupt config | enable bit 0, polarity bit 1, detection [3:2] (width 2, both edges), routing [7:5] with KPSS = 3 | pinctrl-lahaina.c:53-60, pinctrl-msm.c:1147-1180 |
+| SPI bus function | `qup11`, mux value **1** (index in `{gpio, qup11, ...}`), groups gpio48..gpio51 | pinctrl-lahaina.c:1549,1249-1251,1678-1685 |
+| SPI pins | gpio48/49/50 carry the bus at drive 6 mA; **gpio51 is the chip select**, split out by odin into `ts_cs_active`/`ts_cs_suspend`; odin's override uses bias-pull-down on the three bus pins | lahaina-pinctrl.dtsi:858-888, odin-pinctrl.dtsi:274-285,248-272 |
+| Per-pin role labels | **not determinable** for 48/49/50 from vendor data; only CS is certain. Read the roles off the first working frame | — |
+| Touch reset/irq | gpio22 reset, gpio23 irq (flags 0x2008); **active state is drive 8 mA with bias disabled**, suspend is 2 mA with pull-down | odin-sm8350.dtsi:87,98-102, xiaomi-sm8350-common.dtsi:318-331, odin-pinctrl.dtsi:202-230 |
+| Wrapper stream id | `apps_smmu 0x43` on qupv3_1; `gpi_dma1` is 0x56 at 0xa00000/0x60000; the SE node itself has no iommus property | lahaina-qupv3.dtsi:427,434-454 |
+| UFS stream id | `apps_smmu 0xE0` | lahaina.dtsi:3145 |
+| Display stream ids | `smmu_sde_unsec_cb` 0x820 (mask 0x402), `smmu_sde_sec_cb` 0x821 (mask 0x400) | display/lahaina-sde.dtsi:175,184 |
+| GPU SMMU | separate `kgsl_smmu@3da0000`; gfx CBs 0x0/0x1/0x2, GMU 0x5 with mask 0x400 | msm-arm-smmu-lahaina.dtsi:4-74, lahaina-gpu.dtsi:268-300 |
+| apps SMMU | base 0x15000000/0x100000 + TCU 0x15182000/0x20, `#iommu-cells = <2>`, `#global-interrupts = <2>`, ten TBU children with `qcom,stream-id-range` blocks of 0x400 | msm-arm-smmu-lahaina.dtsi:76-88,227-342 |
+| Display GPIOs | gpio24 panel reset, gpio42 vddio enable, gpio83 vddd enable, **gpio75 ESD error IRQ** (`mi,esd-err-irq-gpio`), gpio82 TE (mux `mdp_vsync` = 1, drive 2, pull-down) | odin-sm8350.dtsi:36-50,407, panel dtsi:705, xiaomi-sm8350-common.dtsi:286, lahaina-pinctrl.dtsi:3068-3092 |
+
+Two corrections to the first pass: the touch pins' **active** drive strength is 8 mA (I had
+recorded 2 mA, which is the suspend state), and TLMM is one 16 MiB block at 0x0f000000 rather
+than three banks — the west/south/north names in the inherited UEFI map are regions inside it.
+
+Now encoded as helpers in `package/OdinTouchBoard.h` (`tb_pin_ctl/io/intr_cfg`,
+`tb_drv_field`, `tb_ctl_value`, `tb_intr_cfg`) and asserted by `package/OdinBoardTests.c`.
+
+## Still required, and why nothing was invented for them
+
+- **GCC register offsets** for `GCC_QUPV3_WRAP1_S3_CLK`, the two AHB clocks, UFS and GPU
+  clocks/GDSC: the clock *names* are quoted, the offsets need `gcc-lahaina.c`, and that
+  extraction is still running. `TB_GCC_BASE` stays 0 and `tb_inputs_complete()` stays false.
+- **Sensor matrix geometry**: must be decoded from the `fts,*` filter arrays
+  (odin-sm8350.dtsi:130-158) together with the FocalTech report format, still in progress.
+- **DRAM size**: XBL-supplied, device only.
+- **Modem PIL versus DXE heap**: recorded in `uefi-odin` as an open conflict.
+
 ## Verification actually run
 
 ```sh

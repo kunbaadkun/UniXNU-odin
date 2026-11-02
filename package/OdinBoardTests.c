@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Host tests for the odin board-fact helpers. No hardware, no IOKit: this only checks the
+// Host tests for the odin board-fact helpers. No hardware, no IOKit: this checks the register
 // arithmetic and the guards that stop a probe from substituting another SoC's values.
 //   cc -std=c11 -Wall -Wextra -Werror -o /tmp/odin-board-tests package/OdinBoardTests.c && /tmp/odin-board-tests
 #include <assert.h>
@@ -13,25 +13,53 @@ static void check(int condition, const char *what) {
 }
 
 int main(void) {
-    /* TLMM helper arithmetic is offset-based; the stride itself is flagged unverified, so the
-     * test only pins the arithmetic shape rather than the absolute numbers. */
-    check(tb_tlmm_ctl(0) == 0, "gpio 0 control offset");
-    check(tb_tlmm_io(1) == TB_GPIO_STRIDE + 4u, "gpio 1 config offset is ctl + 4");
-    check(tb_tlmm_io(23) - tb_tlmm_ctl(23) == 4u, "irq gpio config sits one word after control");
+    /* TLMM geometry quoted from pinctrl-lahaina.c: REG_BASE 0x100000, 0x1000 per pin. */
+    check(tb_pin_ctl(0) == 0x100000u, "gpio 0 control offset");
+    check(tb_pin_io(0) == 0x100004u, "gpio 0 io offset is ctl + 4");
+    check(tb_pin_ctl(48) == 0x130000u, "gpio 48 (first SPI pin) control offset");
+    check(tb_pin_ctl(51) == 0x133000u, "gpio 51 (chip select) control offset");
+    check(tb_pin_intr_cfg(23) == 0x117008u, "gpio 23 (touch irq) interrupt config offset");
+    check(tb_pin_intr_status(23) == 0x11700cu, "interrupt status sits four bytes above its config");
+    check(TB_TLMM_BASE == 0x0f000000ULL, "TLMM base is the lahaina node, not the SM8550 value");
 
-    /* The board refuses to proceed while required inputs are missing. */
-    check(tb_inputs_complete() == 0, "touch inputs must still report incomplete");
-    check(TB_GCC_BASE == 0ULL, "GCC base must stay a required input for SM8350");
-    check(TB_GPIO_SPI_MISO == 0, "SPI pin numbers must not be inherited from SM8550");
+    /* Drive strength encoding (mA/2)-1 over even 2..16, rejecting anything outside that set. */
+    check(tb_drv_field(2) == 0u, "2 mA encodes as 0");
+    check(tb_drv_field(6) == 2u, "6 mA encodes as 2 (SPI pins)");
+    check(tb_drv_field(8) == 3u, "8 mA encodes as 3 (touch active state)");
+    check(tb_drv_field(16) == 7u, "16 mA is the top of the field");
+    check(tb_drv_field(7) == 0xFFFFFFFFu, "odd milliamps refused");
+    check(tb_drv_field(0) == 0xFFFFFFFFu, "zero refused instead of wrapping");
+
+    /* CTL composition: mux [5:2], drive [8:6], bias [1:0], output enable bit 9. */
+    uint32_t spi = tb_ctl_value(TB_FUNC_QUP11_MUX, TB_SPI_BIAS_ODIN, TB_SPI_DRIVE_MA, 0);
+    check(spi == ((1u << 2) | (2u << 6) | 1u), "qup11 on an SPI pin: mux 1, 6 mA, pull-down");
+    uint32_t ts_irq = tb_ctl_value(TB_FUNC_GPIO_MUX, TB_TS_BIAS_ACTIVE, TB_TS_DRIVE_ACTIVE_MA, 0);
+    check(ts_irq == (3u << 6), "touch irq pin as plain gpio at 8 mA with bias disabled");
+    check(tb_ctl_value(1, 0, 5, 0) == 0xFFFFFFFFu, "an invalid drive strength poisons the compose");
+    check((tb_ctl_value(0, 0, 2, 1) & (1u << TB_OE_SHIFT)) != 0u, "output enable sets bit 9");
+
+    /* Interrupt routing uses the KPSS value for this generation. */
+    uint32_t intr = tb_intr_cfg(2, 1, 1);
+    check((intr & (1u << TB_INT_ENABLE_SHIFT)) != 0u, "enable bit set");
+    check(((intr >> TB_INT_ROUTING_SHIFT) & 7u) == TB_INT_ROUTING_KPSS, "KPSS routing value");
+
+    /* Bus wiring constants. */
+    check(TB_GPIO_SPI_CS == 51 && tb_spi_pins[TB_SPI_PIN_COUNT - 1] == 51u, "CS is the split-out pin");
+    check(TB_SE_IRQ == 356 && TB_WRAPPER_SMMU_SID == 0x43, "SE11 interrupt and wrapper stream id");
+    check(TB_GPI_DMA_SMMU_SID == 0x56, "GPI DMA stream id");
     check(TB_PANEL_X == 1080 && TB_PANEL_Y == 2400, "panel geometry");
+
+    /* The board still refuses to proceed while SM8350-specific inputs are missing. */
+    check(tb_inputs_complete() == 0, "touch inputs must still report incomplete");
+    check(TB_GCC_BASE == 0ULL, "GCC base stays a required input until gcc-lahaina.c is quoted");
+    check(TB_MATRIX_X == 0, "sensor matrix stays required until the fts filters are decoded");
 
     /* Backlight DCS scaling: clamps at both ends and is monotonic. */
     check(db_backlight_to_dcs(0) == 0, "below minimum reads zero");
     check(db_backlight_to_dcs(DB_BL_MIN) == 0, "at minimum reads zero");
     check(db_backlight_to_dcs(DB_BL_MAX) == 255, "at maximum reads full");
     check(db_backlight_to_dcs(DB_BL_MAX + 100) == 255, "above maximum clamps");
-    uint8_t low = db_backlight_to_dcs(1000), high = db_backlight_to_dcs(3000);
-    check(low < high, "brightness mapping is monotonic");
+    check(db_backlight_to_dcs(1000) < db_backlight_to_dcs(3000), "brightness mapping is monotonic");
 
     /* Scanout capacity derived from the vendor splash region. */
     uint32_t frame = DB_WIDTH * DB_HEIGHT * DB_STRIDE_BYTES_PER_PIXEL;
@@ -40,7 +68,6 @@ int main(void) {
     check(db_lines_for_buffers(3) == 3, "three-buffer chain allowed");
     check(db_lines_for_buffers(4) == 0, "four-buffer chain refused");
 
-    /* Reported-but-unreproduced values must stay gated. */
     check(db_reported_inputs_reviewed() == 0, "display porch values still unreviewed");
 
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
