@@ -449,6 +449,45 @@ cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/power-tests package/OdinPow
 power-board: all checks passed   # twelve suites in total
 ```
 
+## Release preflight, and the eight-core gap it exposed
+
+`scripts/package.sh --check` was run for the first time on this board. Two things came out of it.
+
+**The board is structurally sound.** On a scratch copy with `board.example` lifted, the release
+path resolves its dependencies, identifies the OS profile's remote IPSW
+(`iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw`), accepts `odin_defconfig` as the kernel
+configuration, and enumerates the patch series - 60 patches in the order arch, SoC, OS, device -
+then stops before building. The committed board refuses with an explicit message instead:
+
+```
+unixnu: ... UniXNU-odin is an EXAMPLE device repository (example = true in board.toml);
+copy it and fill in a real board
+```
+
+That refusal is the tooling's own statement of what is missing, and it is the accurate one:
+userdata geometry, the root volume UUID, `Binaries/odin`, `odin/DSDT.aml` and the DRAM size are
+still unmeasured. Nothing in the chain is broken; the inputs are incomplete. The deps step left
+the profile's build inputs on the host (`out/ipsw/21H461/`: the 46 MB decompressed kernelcache,
+`DeviceTree.j120ap.im4p`, two trustcaches), so prelink and payload have their inputs.
+
+**The eight-core gap.** Enumerating the series made it visible that nothing raised XNU's CPU
+limit for this SoC: the pinned source reserves `MAX_CPUS 4` in the target block
+(`pexpert/pexpert/arm64/board_config.h:137`) and takes the CPU number from Affinity0 unless
+`HAS_CLUSTER` is set (`osfmk/arm64/start.s:146`), while SM8350 has eight cores numbered in
+**Affinity1** - the vendor cpu nodes carry reg 0x0, 0x100, ... 0x700, which this feed's own
+`dts/sm8350.dtsi` repeats. Without the correction XNU would reject the secondary cores.
+`UniXNU-sm8350-common` now carries `patches/xnu/native-smp-secondary.patch` in its series,
+generated from the fetched feed and verified with `patch -p1 --dry-run`; `MAX_CPU_CLUSTERS` is
+left at the base value because that is what the SM8550 port leaves it at, and nothing here claims
+more than that.
+
+```sh
+cd ../UniXNU && python3.13 ./unixnu fetch -D ../UniXNU-odin            # ssh rewrite, see above
+cp -R ../UniXNU-odin ../UniXNU-odin-probe                               # scratch, example lifted
+(cd ../UniXNU-odin-probe && bash scripts/package.sh --os ipados-17.7.11-21H461 --check)
+# == check done: 60 patches, configuration odin_defconfig, OS ipados-17.7.11-21H461
+```
+
 
 ## Still required, and why nothing was invented for them
 
