@@ -281,6 +281,39 @@ frame is asserted byte for byte by `package/FtsProtocolTests.c`.
 Still open on the firmware-update path: the `.ftb` image itself, which lives only on the vendor
 firmware partition, and whether this panel needs an update at all on first bring-up.
 
+## ACPI cross-check against a real SM8350 firmware table
+
+`Project-Silicium/Silicium-ACPI` @ `2d465ad77c25de908f0ec7bdfcb57f865b61233c` carries the ACPI tables
+the vendor firmware of a *sibling SM8350 unit* (venus, Mi 11) exposes, decompiled to 926 KB of ASL.
+That is a second, independent source for the same silicon, so the register map this port derived from
+the vendor device tree was compared against it.
+
+Confirmed by both sources: UFS host `0x1d84000`, apps SMMU `0x15000000/0x100000`, kgsl SMMU
+`0x3da0000`, debug UART `0x98c000`, display `0xae00000`, and the graphics windows `0x3d00000`,
+`0x3d60000`, `0x3d90000`, `0x3de0000`. The last one is a fact with consequences: **the GPU clock
+controller lives at `0x3d90000` inside the graphics device's window**, not in the GCC's, which is why
+`OG_GPU_CX_GDSC`/`OG_GPU_GX_GDSC` (`0x3d9106c`, `0x3d9100c`) cannot be reached through a GCC mapping.
+
+Two differences worth naming rather than smoothing over:
+
+- **ACPI merges, the device tree separates.** One `UFS0` window of `0x1c000` covers host, ICE and
+  HWKM; one `0x100000` window covers a GENI wrapper's serial engines, including SE11 at `0xa8c000`.
+  So the ADT (which inherits the device tree's per-function tuples) and the ACPI tables can only be
+  compared on *coverage*, never on equality.
+- **The GPIO device is declared at `0xf100000`.** This port puts the pinctrl *node* at `0xf000000`
+  (from the DTS) with the per-pin register block at `REG_BASE 0x100000` - which lands on exactly that
+  address. So the earlier correction "SM8350 TLMM is 0xf000000, not the SM8550 0xf100000" needs
+  re-reading against the node/pin-block distinction before the firmware's pin programming is enabled.
+  `tb_tlmm_ctl()` is offset-based and `OdinBoardTests.c` asserts only the arithmetic shape for precisely
+  this reason. odin's own dumped table settles it.
+
+The manifest shape came from the same comparison: `odin/AcpiTables.inf` is a *submodule* file listing
+`DSDT.aml`, `Common/SSDT.aml` and `Lahaina/{APIC,FACP,GTDT}.aml` with a `FILE_GUID` every device in
+that repository shares - so the SM8350 SoC tables already exist, and only odin's own DSDT is missing.
+It has to be dumped from this unit's firmware; the procedure and the checks are in
+`uefi-odin/ACPI/README.md`.
+
+
 ## Still required, and why nothing was invented for them
 
 
@@ -302,6 +335,10 @@ firmware partition, and whether this panel needs an update at all on first bring
   the vendor firmware partition.
 - **Panel orientation for touch**: no rotation property is set on this board, so it stays a
   measurement rather than an assumed constant.
+- **TLMM base for the pin programming**: node `0xf000000` versus the sibling firmware's GPIO device at
+  `0xf100000` (see the ACPI cross-check). Re-read `pinctrl-lahaina.c`'s register base against that
+  distinction, or settle it from odin's own dumped DSDT, before `tb_pin_ctl()` is used on hardware.
+- **`odin/DSDT.aml`**: dumped from this unit's firmware, never copied from venus.
 - **DRAM size**: XBL-supplied, device only.
 - **Modem PIL versus DXE heap**: recorded in `uefi-odin` as an open conflict.
 
