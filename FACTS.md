@@ -333,6 +333,41 @@ dead code. What the builder must not skip, from the same file: `count` is the pa
 word pair; and address-writing packets are bracketed by `cp_protected_mode(0)` / `(1)`. CP_ME_INIT's
 field count is derived from an ordinal mask, so the payload length is computed, not literal.
 
+## PM4 builder, implemented and tested
+
+`package/OdinGpuPm4.{h,c}` is the encoding layer for the graphics command stream, transcribed
+from `drivers/gpu/msm/adreno_pm4types.h` and the packet sequences in `adreno_a6xx.c` of the
+pinned vendor tree. Ten suites now run with `sh package/run-tests.sh`; `gpu-pm4` covers:
+
+- the odd-parity table (`0x9669` nibble fold), checked against a popcount oracle, because a
+  hand-written bit count agrees everywhere except the values these field widths produce;
+- type-7 header fields, including that **`count` excludes the header**, that bits [27:24] must
+  read zero, and that a memory packet counts the address dwords it will emit
+  (`cp_mem_packet(opcode, size, num_mem)`), which is why an indirect-buffer packet is declared
+  with size 2 + 1;
+- the two-word low/high split for every 64-bit GPU address, and protection as a *tracked
+  window*: the driver turns protection off, writes addresses, and turns it back on, so
+  `os_finish` refuses a stream that ends with the window open - ending with the CP protected is
+  the normal resting state, which is the opposite of the first draft of this file;
+- `CP_ME_INIT`, whose declared payload is the constant 11 while the vendor's own mask writes ten
+  fields into a zero-allocated 12-dword buffer. The builder keeps the declaration and pads,
+  and the test asserts field positions, the padding word and the refusal when a mask would need
+  more than the declaration allows.
+
+One finding worth keeping because it looks like a bug in the vendor header: `CP_REG` encodes its
+block as `0x4 << 16`, which **is** bit 18 of the register-index field, while `cp_type4_packet`
+masks that field to 18 bits and `pkt_is_type4` reads it back as 19 bits and recomputes parity
+over what it read. The encoder therefore drops the block and the validator's parity no longer
+matches what was written. Nothing on this generation needs the type-4 path - the GMU owns
+graphics registers - so `op_type4_enc()` refuses an index with bit 18 set instead of picking a
+winner, and the test shows the reader accepting a hand-built 19-bit packet the writer cannot
+produce.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/pm4-tests package/OdinGpuPm4.c package/OdinGpuPm4Tests.c
+gpu-pm4: all checks passed   # encodings, refusals, protected-window balance, ME_INIT padding
+```
+
 
 ## Still required, and why nothing was invented for them
 
