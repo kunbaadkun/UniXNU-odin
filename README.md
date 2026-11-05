@@ -17,7 +17,7 @@
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@7fffe97` | 完成（v0.3.1：八核按本机 DT 分成 4×A55 / 3×A78 / 1×X1） | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `f4edc3da…`） | 已编译，预检七条全绿。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上 | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `e8ba59ce…`） | 已编译，预检七条全绿。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上；trace 驱动新增 `fdt handoff:` / `memory map:` 两行，第一跑就能自己回答「payload 那块内存还在不在」 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `boot.img` 85,536,768 B（80 MiB payload + 定时 reset），FD-only 1,650,688 B | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下）。两个镜像已按带 HOB 的新 FD 重打，等设备回来 `fastboot boot` | [docs/bringup-zh.md](docs/bringup-zh.md) |

@@ -1055,15 +1055,44 @@ the `BuildGuidDataHob` call, the `[Guids]` entry in `Sec.inf` and the declaratio
 
 Verified against the rebuild, not against the source: `SILICIUM_UEFI.fd` at offset `0xcb78` carries the
 HOB GUID's 16 bytes - the SEC image is the uncompressed part of the FD, and that offset is exactly
-`gSiliciumEntryArgHobGuid`'s address in `Sec.map` - and the same GUID occurs once more inside `FVMAIN.Fv`,
-where `UniXNURamDiskDxe` keeps its own copy. `Sec.map` lists `SecCleanInvalidateDataCacheAll` at `0x75000`
-and `gSecEntryArg0` at `0x790b8`.
+`gSiliciumEntryArgHobGuid`'s address in `Sec.map` - and the same GUID occurs twice inside `FVMAIN.Fv`,
+once in `UniXNURamDiskDxe`'s own static copy and once in the bring-up trace driver that now reads the
+same HOB. `Sec.map` lists `SecCleanInvalidateDataCacheAll` at `0x75000` and `gSecEntryArg0` at `0x790b8`.
+
+### The memory the payload sits in, and how the first run is made to say so
+
+Publishing the initrd address raises the next question: is that memory the DXE allocator also free to
+hand out? The answer from the sources is no, and it is a property of the memory map, not of a
+reservation odin forgot to copy:
+
+| Where the answer comes from | Measured |
+| --- | --- |
+| `MemoryInitPei.c:97` - a map entry becomes a memory **allocation** HOB only when its resource type is `EFI_RESOURCE_SYSTEM_MEMORY` or its type is `EfiRuntimeServicesData` | so free memory is exactly what the map says it is |
+| `MemoryMapLib.c`, the `Conv` (EfiConventionalMemory) entries in odin's map | **two**: `DXE Heap` 0x9B800000 + 0x03C00000 (60 MiB) and `DBI Dump` 0xE1A00000 + 0x00F00000 (15 MiB) |
+| Newer boards' `{"Kernel", 0xA8000000, 0x10000000, Reserv}` rows | present in sheng, garnet, ingres, marble, nuwa, onyx; **absent in venus**, the SM8350 board odin's map was copied from entry by entry, and absent here too - those boards give DXE a DRAM-wide view and need the carve-out, this generation does not |
+| `PcdSystemMemorySize` | **never set** for this board (`odin.dsc:45` sets only the base, `ArmPkg.dec:256` defaults both to 0), so a PCD range test would report the opposite of the truth |
+
+So the 80 MiB ramdisk cannot be allocated over, unless ABL staged it inside those two windows - which
+is now something the firmware reports rather than something this file assumes. The trace driver reads
+the entry-arg HOB at entry and writes one line:
+
+```
+fdt handoff: dtb=0x… size=… chosen=yes initrd=0x…-0x… map=reserved fd=clear
+memory map: N descriptors, M MiB free
+```
+
+`map=` is the answer to the question above, computed by walking `GetMemoryMap`: `FREE-MEMORY` means the
+payload is in memory the allocator owns and the run must not be trusted, `reserved` means a descriptor
+covers it, `not-in-map` means the range is outside everything the firmware was told about. `fd=` checks
+the one overlap that is fatal by construction - a ramdisk under the firmware volume is overwritten by
+BootShim's own copy. The driver's entry line no longer prints `sysmem=0x80000000+0x0`, which was the
+unset PCD, not the platform.
 
 Repacked after the rebuild, both staged for the next device session: payload image
-`/tmp/odin-payload-v6.img` 85,536,768 bytes (sha256 `11a490ae941c5c168f9a5b85cd9c2efa965d847b875303c61f95f2acba3a01c0`,
-ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd-v6.img` 1,650,688 bytes
-(sha256 `d3662ef19663a201105a7f1e6de28dbd0f940d4d189f7bf47b8dfd5a4b197dd9`), FD sha256
-`f4edc3da223531d7bbb44c420992d182a9e3e5b3c93b828fdaf0265befbcda12`, DTB sha256 `48cc079c…`. Both are under
+`/tmp/odin-payload-v8.img` 85,536,768 bytes (sha256 `272cfd5918fbd6da7e92de83e65411565666b132af734d3f28e20b65a9a3076a`,
+ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd-v8.img` 1,650,688 bytes
+(sha256 `235b5178e0adb9f73afda79e94b0346163b061b771e0110e023dea3964837d0d`), FD sha256
+`e8ba59ce2e58739556802536b29d94700d1769119aaad03033f7f1c03ee0cca5`, DTB sha256 `48cc079c…`. Both are under
 the 85,020,672-byte size this unit has already been shown to accept and boot from, so `fastboot boot` is
 the route; the payload's kernel copy still carries the stage probe with `--reset-delay 6` and no panic
 screen, which is what makes the run end by itself.

@@ -386,8 +386,9 @@ adb -s 11b5d7c3 pull /dev/logfs/UNIXNU.TXT /tmp/                   # 我们固�
 `qcom,msm-id` 切出厂商的基座 SoC 树（本机是 `Lahaina V2.1 SoC`，476052 字节、3043 个节点、带
 `/__symbols__`）， blob 不入库。`dts/odin.dts` 仍然只服务 payload 的硬件树与 ADT/DSDT 比对。
 
-我们自己的 trace 由 `OdinBringupLog` 写在同一个卷上（`UNIXNU.TXT`）：它排在 APRIORI DXE 里
-DiskIo/Partition/UFSDxe/Fat 之后，所以「文件存在」本身就说明存储栈起来了。行内含义：
+我们自己的 trace 由 `OdinBringupLog` 写在同一个卷上（`UNIXNU.TXT`）：它紧跟在 DXE.inc 的
+DiskIo/Partition/UFSDxe/Fat 之后，还在 APRIORI DXE 里排了顺序，所以「文件存在」本身就说明存储栈起来了。
+行内含义：
 
 | 看到 | 结论 |
 | --- | --- |
@@ -395,6 +396,10 @@ DiskIo/Partition/UFSDxe/Fat 之后，所以「文件存在」本身就说明存�
 | 只有 `entry` | DXE 派发到我了，但一直没挂上可写卷 |
 | `t1 tick … t2 tick …` | 固件在第 N 秒还活着，行里的计数说明当时存在哪些子系统 |
 | `EndOfDxe` / `ReadyToBoot` / `BeforeExitBootServices` | 三个里程碑按序出现，缺口在哪就停在下一阶段 |
+| `fdt handoff: no entry HOB` | SEC 的 x0 交接补丁没跟着这次构建进 FD（检查第七条预检有没有跑） |
+| `fdt handoff: … initrd=0x…-0x… map=reserved` | ABL 的设备树确实进了 SEC 并活到 DXE；`map=FREE-MEMORY` 表示那块内存分配器也能用，这次启动的 payload 结论不可信 |
+| `memory map: N descriptors, M MiB free` | 本代固件的可分配 RAM 只有 DXE Heap(60 MiB) 与 DBI Dump(15 MiB) 两块，M 应当就在这一量级 |
+| `fd=OVERLAPS` | ramdisk 落在固件卷里，会被 BootShim 自己的拷贝覆盖，必须先改装载布局 |
 
 带这个驱动的固件还有一条行为保证：40 秒内没有走到 `ReadyToBoot`，它就再刷一次日志并**自己冷复位**，
 所以无人值守的轮次不会把手机留在一个既读不到、也唤不醒的画面上。
