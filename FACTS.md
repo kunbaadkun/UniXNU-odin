@@ -464,10 +464,10 @@ unixnu: ... UniXNU-odin is an EXAMPLE device repository (example = true in board
 copy it and fill in a real board
 ```
 
-That refusal is the tooling's own statement of what is missing, and it is the accurate one: the
-root volume UUID, `Binaries/odin` and `odin/DSDT.aml` are still unmeasured. The storage geometry
-and the DRAM size were measured on this unit afterwards (see "Device measurements"). Nothing in
-the chain is broken; the inputs are incomplete. The deps step left
+That refusal is the tooling's own statement of what is missing, and it is the accurate one:
+`Binaries/odin` and `odin/DSDT.aml` are still unmeasured. The storage geometry, the DRAM size and
+the root volume UUID were measured afterwards (see "Device measurements"). Nothing in the chain is
+broken; the inputs are incomplete. The deps step left
 the profile's build inputs on the host (`out/ipsw/21H461/`: the 46 MB decompressed kernelcache,
 `DeviceTree.j120ap.im4p`, two trustcaches), so prelink and payload have their inputs.
 
@@ -570,6 +570,7 @@ no partition. `facts/` holds the raw output and is git-ignored.
 | DRAM size | 7.897 GiB of a full 8 GiB window (hole 0x6900000 at 0xB9700000..0xC0000000); MemTotal 7378824 kB | DT, `/proc/meminfo` |
 | Panel | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`, mi,panel-id `<0x4b38 0x420200>`, oled_panel_id K8_0A | applied DT, cmdline |
 | Board DTB | model "Odin based on Qualcomm Technologies, Inc SM8350", compatible `qcom,lahaina-mtp`, `qcom,lahaina`, `qcom,mtp` | applied DT |
+| Root volume UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2, volume `DawnUpdate21H461.J120J121J207J208OS`, role System | `diskutil apfs list disk23` on IPSW member `044-76040-038.dmg` |
 
 The applied DT also carries the complete k8 panel node (timings, DCS sequences, TE/ESD GPIOs), so
 the panel XML set can be generated from `facts/odin-fdt.dts` instead of the vendor dtsi alone.
@@ -583,9 +584,10 @@ the panel XML set can be generated from `facts/odin-fdt.dts` instead of the vend
   `last_lba = 61844474`, `lba_bytes = 4096`, now in `board.toml`. The partition starts at byte
   12147647488 and spans 241159876608 B (224.57 GiB). Absolute LBAs: valid only while this GPT is
   unchanged, so re-read them after any repartition.
-- **Root volume UUID** (storage): `payload.adt.root_match_volume_uuid` is the APFS root volume UUID
-  of the OS image inside the selected IPSW. On macOS, attach the extracted disk image and read it
-  (`diskutil apfs list`); it is a file-derived value, so it does not need the device.
+- ~~Root volume UUID~~ closed: `04769D26-2CA0-4825-B443-E2E5F88300F2`, the single System volume of
+  `044-76040-038.dmg` inside `iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw`. The ADT generator now
+  publishes `/chosen/root-matching` with that UUID; the image is file-derived, so nothing here
+  needs the device.
 - **Flash burn sequence**: the erase/DMA loop, and the `.ftb` image itself, which lives only on
   the vendor firmware partition.
 - **Panel orientation for touch**: no rotation property is set on this board, so it stays a

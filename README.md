@@ -13,13 +13,13 @@
 
 | # | 阶段 | 产物 | 状态 | 位置 |
 | --- | --- | --- | --- | --- |
-| 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 几何与 DRAM 已实测（2026-11-05）；缺根卷 UUID | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
+| 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 已齐（2026-11-05 实测） | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 未编译：缺 `Binaries/odin`、`DSDT.aml`、面板 XML | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
-| 6 | 根文件系统 | `userdata-root.img` | 未构建：缺根卷 UUID（几何已实测） | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 6 | 根文件系统 | `userdata-root.img` | 未构建：等内核与固件产物 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `fastboot boot boot.img` | 未开始 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
@@ -58,7 +58,8 @@
 | boot_a | sde12，192 MiB，sha256 `e0c67f73…` | 回滚备份 |
 | DRAM | 8 GB SKU；DT 7.897 GiB（8 GiB 窗口内），MemTotal 7378824 kB | ADT 单段 8 GiB |
 | 面板 | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`，`mi,panel-id <0x4b38 0x420200>` | 面板 XML |
-| 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取 | [FACTS.md](FACTS.md) |
+| 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
+| 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
 ## 主机测试
 
@@ -88,7 +89,7 @@ sh package/run-tests.sh
 | --- | --- | --- | --- |
 | `example` | `true` | 实机首启有设备证据 | `board.toml [board]` |
 | `unique_chip_id` | `required` | 每次构建用 `--unique-chip-id` 传入，不入库 | `board.toml [payload.adt]` |
-| `root_match_volume_uuid` | 未设 | 从所选 IPSW 读出 | `board.toml [payload.adt]` |
+| `root_match_volume_uuid` | 已设（04769D26…） | 已满足：IPSW 的 System 卷 | `board.toml [payload.adt]` |
 | `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
 | `CONFIG_XNU_NATIVE_UFS` | 未设 | SM8350 UFS 组件可编译 | `configs/odin_defconfig` |
 | `CONFIG_XNU_NATIVE_ADRENO` | 未设 | A660 驱动组件可编译 | `configs/odin_defconfig` |
@@ -109,7 +110,6 @@ sh package/run-tests.sh
 
 | 缺口 | 只来自设备的原因 | 获取方式 |
 | --- | --- | --- |
-| 根卷 UUID | 只属于所选 IPSW 的 OS 卷 | `diskutil apfs list` |
 | `DSDT.aml` | 厂商固件产物 | `adb pull /sys/firmware/acpi/tables/DSDT` 或解 FV |
 | `Binaries/odin` | 厂商 UEFI 驱动，禁止再分发 | 本机固件提取 |
 | 面板 XML | 供应商面板描述 | 按已验证时序生成 |

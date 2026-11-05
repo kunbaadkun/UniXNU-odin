@@ -89,9 +89,10 @@ chip_id = "207"
 # Platform seed: supply through --unique-chip-id, never commit it.
 unique_chip_id = "required"
 # Root selection needs the APFS root volume UUID of the OS image inside the selected IPSW
-# (docs/guide/userdata.md step 3). It is read from the image on macOS, not from the device, so it
-# is obtainable now; until it is, the ADT cannot publish /chosen/root-matching.
-# root_match_volume_uuid = "REQUIRED_ROOT_VOLUME_UUID"
+# (docs/guide/userdata.md step 3). Read from the IPSW on macOS, not from the device. This value is
+# the single APFS volume of `044-76040-038.dmg` in iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw:
+# DawnUpdate21H461.J120J121J207J208OS, role System, as printed by `diskutil apfs list disk23`.
+root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
 
 # /chosen has to carry a 48-byte boot-manifest-hash: launchd's first mount phase runs
 # `mount -P 1`, and without that property it exits 66 ("failed to get boot-manifest-hash") - the

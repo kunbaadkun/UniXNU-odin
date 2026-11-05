@@ -18,7 +18,7 @@
 | 阶段 | 命令 | 期望 | 失败时 |
 | --- | --- | --- | --- |
 | A 设备输入 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 `first_lba/last_lba` | 退出码 2：换 root 的 recovery（`fastboot boot twrp.img`，不写分区）再跑 |
-| B 根卷 UUID | 见下文“根卷 UUID” | 36 字符 UUID | UUID 必须属于所选 IPSW 的 OS 卷 |
+| B 根卷 UUID | 见下文“根卷 UUID” | 已实测并写入 `board.toml` | UUID 必须属于所选 IPSW 的 OS 卷 |
 | C 内核与用户态输入 | `scripts/package.sh --check --os 17` | 见下文“预检” | 按提示补齐 `board.toml` |
 | D 固件输入 | 见 [uefi-odin PORTING](https://github.com/qine233/uefi-odin/blob/main/Platforms/Xiaomi/odinPkg/PORTING-odin.md) | `Binaries/odin/`、`odin/DSDT.aml` 就位 | 缺 `Binaries/odin` 时固件不可编译 |
 | E 首次实机 | `fastboot boot out/.../boot.img` | 固件菜单/串口输出 | 记录最后输出后回 bootloader |
@@ -65,14 +65,26 @@ UFS 逻辑块是 4096 字节（`queue/logical_block_size`），sysfs 的 start/s
 在 macOS 上，从所选 IPSW 里解出 OS 磁盘镜像并挂载：
 
 ```sh
-diskutil apfs list            # 找到该镜像容器下的 Root 卷，抄 Volume UUID
+hdiutil attach -readonly -nobrowse extract/044-76040-038.dmg
+diskutil apfs list            # 找到该镜像容器下的 System 卷，抄 Volume UUID
 ```
 
-写入 `board.toml`：
+本机实测（2026-11-05）：`044-76040-038.dmg` 只有一个 APFS 卷
+`DawnUpdate21H461.J120J121J207J208OS`，角色 System，UUID 为
+`04769D26-2CA0-4825-B443-E2E5F88300F2`。已写入 `board.toml`：
 
 ```toml
 [payload.adt]
-root_match_volume_uuid = "<UUID>"
+root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
+```
+
+用主机侧生成器可独立核对（测试 seed 只用于本地，不入库）：
+
+```sh
+python3.13 ../UniXNU/scripts/make-adt.py --dtb /tmp/odin.dtb \
+  --os-profile ../UniXNU/profiles/os/ipados-17.7.11-21H461/profile.toml \
+  --board board.toml --unique-chip-id 0102030405060708 --output /tmp/odin-adt.bin
+strings /tmp/odin-adt.bin | grep -A1 root-matching   # 应出现该 UUID
 ```
 
 它是文件派生值，不需要设备。改完必须重新生成 payload 与 boot 镜像。
