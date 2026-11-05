@@ -781,6 +781,31 @@ Host prerequisites the build added to this machine, because the Mu checkout does
 | The four `[firmware] submodules` | shallow clones over SSH: `mu_plus` and `mu_oem_sample` at the pins in the index, `Silicium-ACPI` at `f50bc115…`, openssl at the pinned `67b5686b…`, and `Mu_Basecore` at `64f4789…` fetched into its existing git dir. HTTPS clones time out on this network, so `unixnu fetch` and `git submodule update` both need `url.git@github.com:.insteadOf https://github.com/` |
 | The ACPI overlay | `cp -R uefi-odin/ACPI/Platforms/Xiaomi/odin Silicium-ACPI/Platforms/Xiaomi/`, which is what `odin.dsc:95`'s `odin/AcpiTables.inf` resolves through `{uefi}/Silicium-ACPI/Platforms/Xiaomi`; `check-odin-dsdt.py` now prefers the installed copy over the authored one so a stale overlay is caught |
 
+## The first `fastboot boot` of odin's firmware, on unit 11b5d7c3 (2026-11-06)
+
+Every run below is a one-shot temp boot: nothing was written to any partition, and the phone is back in
+Android now. The ABL's answer and where it came back to are the only host-side observations available.
+
+| Image | Bytes | ABL answer | State ~20 s later |
+| --- | --- | --- | --- |
+| FD only, empty ramdisk (`header_version 1`, gzip shim+FD, DTB) | 1,134,592 | `Sending OKAY`, `Booting OKAY` | back in fastboot |
+| FD + 192 MiB payload volume | 202,461,184 | `Sending OKAY`, then `Booting ERROR: usb_read failed` / `FAILED (Status read failed)` | back in fastboot |
+| FD + 80 MiB payload volume, panic screen patched in | 85,020,672 | `Sending OKAY` (1.9 s), `Booting OKAY` | back in fastboot |
+| control: the same TWRP image that produced every measurement in this file | 201,326,592 | `FAILED (remote: 'Failed to load/authenticate boot image: Load Error')`, twice | stays in fastboot |
+
+What the four rows fix:
+
+| Finding | Evidence | Consequence |
+| --- | --- | --- |
+| The temp-boot buffer is the boot partition's size, not larger | 202,461,184 bytes (= 192 MiB volume + the 1,108 KiB of shim and FD on top of it) is refused mid-`Booting`, while 85,020,672 of the same content transfers and is accepted, and 201,326,592 = exactly `boot_a` is the largest image this device has ever accepted here | `[payload] size_mib` dropped from 192 to 80: the volume has to leave room for the firmware inside the same limit the sibling records state as "shrink size_mib to the BOOT partition". The payload's own content is 51,937,280 bytes of kernel plus the ADT and config, so 80 MiB is not a guess about fit - `payload.build()` refuses a volume smaller than its files |
+| The board is reached, and stops before it can be seen | all three of our images leave fastboot and come back inside ~20 s | recorded as a stop, not as a reason: this unit's debug console is `qcom,qup_uart@98c000` on internal pins, not USB, so nothing the firmware or XNU prints is reachable from the host. `panic_screen = true` was set for exactly that reason - `[payload] panic_screen` makes the payload step patch the panic screen into a copy of the kernel (`patch-xnu-entry-probe.py --panic-screen --no-reset`), so a kernel stop shows on the panel instead of silently resetting |
+| The read-only root route this file was built from is closed by the current ROM | the TWRP 3.7.0 image that yielded the GPT, the applied DT and `xbl_a` now fails authentication on this HyperOS/Android 17 build, reproducibly | it also blocks the one host-side artifact that could tell "UEFI ran and found no OS" from "the jump never reached SEC": `uefivarstore` (`sde60`) would carry DarwinBoot's boot entry for the `ODIN` volume if Mu's BDS had reached it. Reading it needs root, and root needs either this temp boot or a partition write |
+
+`boot.json` and `payload.json` keep `hardware_tested = false` for these reasons. The unresolved question
+is *where* the chain stops, and no host-side observation answers it: the next run has to be watched at
+the panel, or made observable by flashing to `boot_a` with `facts/boot_a.img` (sha256 `e0c67f73…`) kept
+for the restore - a partition write, so a deliberate decision rather than a default.
+
 ## Still required, and why nothing was invented for them
 
 

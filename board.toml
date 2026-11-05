@@ -120,9 +120,20 @@ windows = [
 
 [payload]
 volume = "ODIN"
-size_mib = 192
+# Measured on this unit, 2026-11-06: `fastboot boot` of the 1134592-byte image (FD only, empty ramdisk)
+# answers Booting OKAY, while the same command with a 202461184-byte image (192 MiB volume + 1108 KiB of
+# FD and shim) dies mid-Booting with fastboot's "usb_read failed". 192 MiB is exactly boot_a, so the
+# staging buffer is the partition size and the volume has to leave room for the firmware on top of it -
+# the same rule the sibling records state as "shrink size_mib to the BOOT partition". 80 MiB holds this
+# board's payload (kernel.macho is 51937280 bytes) with room, and payload.build() refuses a volume
+# smaller than its content, so an oversized claim cannot slip through.
+size_mib = 80
 loader = "firmware"
 title = "UniXNU"
+# This board has no accessible console during bring-up - the GENI debug UART named by the tree is on
+# internal pins, not USB - so a stop has to be visible on the panel instead of silent. The payload step
+# patches the panic screen into a copy of the kernel rather than the shipped Mach-O.
+panic_screen = true
 kernel_args = ["-v", "serial=3"]
 
 [package]

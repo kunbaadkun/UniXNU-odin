@@ -20,7 +20,7 @@
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 1,134,592 B（header v1，shim 192 B，空 ramdisk） | 已打包并逐段回读校验；未上机 | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 已上机：ABL 接受并跳入（`Booting OKAY`），~20 s 内回到 fastboot；停在哪一段看不出（本机调试 UART 在主板触点上） | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
@@ -62,6 +62,8 @@
 | boot 头 | `header_version = 3`（偏移 40 的 u32），kernel/tags/page 字段在 v3 移到 vendor_boot | `board.toml [bootimg]` |
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
 | CPU 簇 | 4×Cortex-A55 `0x400`/域 0、3×Cortex-A78 `0x79a`/域 1、1×Cortex-X1 `0x800`/域 2 | `sm8350.dtsi` 核身份与 `capacity-dmips-mhz` |
+| 一次性启动上限 | `fastboot boot` 收得下 85,020,672 B；202,461,184 B 在 Booting 中途断；见过的最大值 201,326,592 B = boot 分区 | `[payload] size_mib = 80` |
+| root 采集通道 | 2026-11-06 起 TWRP 一次性启动被这套 ROM 拒绝：`Failed to load/authenticate boot image: Load Error`（两次复现） | 读 `uefivarstore` 与 GPT 都要它，已列为缺口 |
 | 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
 ## 主机测试
@@ -116,6 +118,8 @@ sh package/run-tests.sh
 | `Gic-Spurious.patch` | 兄弟板把它放在自己的固件仓库 `Resources/MuPatches/`，Mu-Silicium 只带 Auth-Service/Boot-Manager/Timer/Usb-Bus 四个；公开仓库里也没搜到同名文件 | odin 有自己的副本后再填 `[firmware] patches`；现在置空，构建不再被不存在的文件卡住 |
 | 根文件系统与 `userdata` 写入 | 要 `--unique-chip-id`（平台种子，不入库），且 `[userdata]` 是绝对 LBA，写下去就改掉本机分区 | 见 [docs/bringup-zh.md](docs/bringup-zh.md) 的写入与回滚一节，先确认备份 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
+| 首启停在哪一段 | 这台机器没有可看的输出：`qcom,qup_uart@98c000` 在主板触点上而不是 USB，panic screen 又只在 XNU 起来之后才有意义 | 面板前跑一次 `fastboot boot`；或在保住 `facts/boot_a.img`（sha256 `e0c67f73…`）的前提下刷 `boot_a` 换更长的观察窗口——写分区要先确认 |
+| `uefivarstore`（sde60）里的 DarwinBoot 启动项 | 能证明 Mu 的 BDS 跑到过（卷标 `ODIN` 的启动项只有在 BDS 注册才有），但读它要 root，而 root 通道现在被 ROM 拒了 | 恢复采集通道后读；在此之前不推断首启失败的原因 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 
@@ -131,7 +135,8 @@ sh package/run-tests.sh
 | UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
 | 板级预检（`[firmware] preflight` 六条） | `UNIXNU_UEFI=../uefi-odin python3 scripts/download-odin-firmware.py && python3 scripts/extract-odin-firmware.py --delete-archive && python3 scripts/import-odin-uefi.py && python3 scripts/check-odin-firmware.py && python3 scripts/check-odin-dsdt.py --require && python3 scripts/build-odin-dtb.py` | 六条都退出 0，第四条打印 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`，末条打印 `build-odin-dtb: …/build/odin/odin.dtb (6955 bytes)`；未钉住归档时前两条如实报告走本机 dump |
 | 固件构建 | `./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8` | `firmware: …/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`，2,097,152 B；`FVMAIN.Fv` 内可逐字节命中 `DSDT.aml` |
-| 启动镜像 | `./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium --dtb <tree>/build/odin/odin.dtb` | `boot.img` 1,134,592 B + `boot.json`，`verify()` 逐段回读一致 |
+| 引导负载 | `./unixnu payload`（种子读 `UniXNU/unixnu.local.toml`，不入库） | `payload/payload.img` 80 MiB + `payload.json`，内含 `kernel.macho`、ADT、`unixnu.toml`，panic screen 打在内核副本上 |
+| 启动镜像 | `./unixnu bootimg --dtb <tree>/build/odin/odin.dtb` | 带 payload 85,020,672 B、`--ramdisk none` 1,134,592 B，都写 `boot.json` 并逐段回读校验；一次性启动要留在 boot 分区 192 MiB 以内 |
 | DSDT 复核（单独跑） | `python3 scripts/check-odin-dsdt.py` | 无 acpica 或无 `facts/` 时打印 `skipped` 并退出 0；有则重编译、对照设备树、验证 round trip |
 | 完整打包 | `scripts/package.sh --os 17 --uefi ../Mu-Silicium` | `example` 已解除，能走到 payload/userdata 步骤；仍缺 `--unique-chip-id` |
 

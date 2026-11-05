@@ -197,8 +197,13 @@ cd ../UniXNU
 
 ./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium \
   --dtb out/odin/ipados-17.7.11-21H461/odin/tree/build/odin/odin.dtb
-# bootimg: …/odin/boot/boot.img（1134592 字节）+ boot.json
+# bootimg: …/odin/boot/boot.img（带 payload 85020672 字节；--ramdisk none 时 1134592 字节）+ boot.json
 ```
+
+一次性启动的镜像要留在 boot 分区大小以内：本机实测 202461184 字节在 `Booting` 中途被断
+（`usb_read failed`），85020672 字节正常收下，见过的最大值正好是 `boot_a` 的 201326592 字节。这就是
+`[payload] size_mib` 从 192 降到 80 的原因——卷本身还得装下 51937280 字节的 `kernel.macho`，装不下时
+`payload.build()` 会直接拒绝。
 
 `--uefi` 指向铺了 odin 差异的 Mu-Silicium 检出：`Platforms/Xiaomi/odinPkg`、`Resources/Configs/odin.toml`、
 `BootShim/BootShim.S`、`Resources/Scripts/mkbootimg.py`，再
@@ -243,14 +248,23 @@ python3.13 ../UniXNU/scripts/porting-record.py check --device .
    fastboot getvar unlocked         # 必须为 yes
    ```
 
-3. 一次性启动，不写分区：
+3. 一次性启动，不写分区（2026-11-06 已在 11b5d7c3 上跑过三次）：
 
    ```sh
    fastboot boot out/odin/ipados-17.7.11-21H461/<config>/boot/boot.img
    ```
 
-4. 失败时：长按电源回 bootloader，`fastboot reboot bootloader`，保留最后的固件/串口输出。
-   回滚不需要刷机——`fastboot boot` 不修改分区。
+   实测结果：`Booting OKAY` 之后大约 20 秒又回到 fastboot，主机侧看不到任何输出——本机
+   `qcom,qup_uart@98c000` 在主板触点上而不是 USB，`panic_screen` 只在 XNU 真的起来之后才有意义。
+   所以这一步现在缺的不是镜像，而是观察手段：要么在面板前跑一次并记下看到的内容，要么在保住
+   `facts/boot_a.img`（sha256 `e0c67f73…`，可原样刷回）的前提下改刷 `boot_a` 换取更长的观察窗口，
+   后者是写分区，需要明确同意。
+
+4. 失败时：长按电源回 bootloader。`fastboot boot` 不修改分区，回滚不需要刷机。
+   唯一能在主机侧区分「UEFI 跑到 BDS 但没找到系统」和「跳进去就没醒」的物件是 `uefivarstore`
+   （`sde60`）里 DarwinBoot 为卷标 `ODIN` 注册的启动项，读它要 root；而这套 ROM 现在拒绝
+   TWRP 的一次性启动（`Failed to load/authenticate boot image: Load Error`，两次复现），
+   采集通道也一并断了。
 
 串口与日志结论落点：`FACTS.md` 的 “Verification actually run”；每条设备证据带 40 位 revision
 写进 `porting.toml`，状态从 `host-verified` 升到 `device-verified`。
