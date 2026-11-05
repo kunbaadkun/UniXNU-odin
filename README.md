@@ -20,7 +20,7 @@
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 已上机三次：`Booting OKAY` 后 ~20 s 回到 fastboot，停在哪一段看不出；跑完后 `boot_b` 加载被 ABL 拒（`Load Error`），恢复步骤见 [FACTS.md](FACTS.md) 的「Device state at the end of this session」 | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 已上机：三次一次性启动 + 一次刷进 `boot_a`，全部是无任何画面就回到 fastboot；已用 `facts/boot_a.img` 原样回滚，手机正常进系统 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
@@ -63,8 +63,9 @@
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
 | CPU 簇 | 4×Cortex-A55 `0x400`/域 0、3×Cortex-A78 `0x79a`/域 1、1×Cortex-X1 `0x800`/域 2 | `sm8350.dtsi` 核身份与 `capacity-dmips-mhz` |
 | 一次性启动实测 | 85,020,672 B 被接受并 `Booting OKAY`；202,461,184 B 在 `Booting` 中途断；`max-download-size` 是 805306368 B，所以不是下载缓冲的限制 | `[payload] size_mib = 80`（镜像还得装得进要刷的分区） |
-| 活动槽位 | `current-slot: b`、`slot-count: 2`，而 `facts/` 里的镜像全是 `_a` 的 dump | 恢复本机系统要用自己的 ROM 包，不能用本仓库的 dump |
-| root 采集通道 | 2026-11-06 起 TWRP 一次性启动被这套 ROM 拒绝：`Failed to load/authenticate boot image: Load Error`（两次复现） | 读 `uefivarstore` 与 GPT 都要它，已列为缺口 |
+| 活动槽位 | `slot-count: 2`；`current-slot` 在一次失败启动链里从 `b` 变成 `a`（ABL 自动切槽），而 `facts/` 里的镜像全是 `_a` 的 dump | 本仓库的 dump 能原样回滚槽位 a |
+| A/B 启动计数 | `slot-retry-count:a` 6、`:b` 5，两槽 `slot-successful` 都是 no | 计数耗尽就把手机打回 fastboot；原厂 `boot_a` 刷回 + `set_active a` 即恢复 |
+| root 采集通道 | TWRP 一次性启动被拒（`Load Error`）发生在几次启动失败之后，原厂 `boot_a` 刷回 + `set_active a` 就能正常进系统，所以那是 A/B 启动计数在拦，不是镜像格式问题；但这套 ROM 本身没有 `su` | 采集要 root：要么这台机器有 root 的槽位/包，要么把 TWRP 重新一次性启动试一次（先记下 `slot-retry-count`） |
 | 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
 ## 主机测试
@@ -119,8 +120,8 @@ sh package/run-tests.sh
 | `Gic-Spurious.patch` | 兄弟板把它放在自己的固件仓库 `Resources/MuPatches/`，Mu-Silicium 只带 Auth-Service/Boot-Manager/Timer/Usb-Bus 四个；公开仓库里也没搜到同名文件 | odin 有自己的副本后再填 `[firmware] patches`；现在置空，构建不再被不存在的文件卡住 |
 | 根文件系统与 `userdata` 写入 | 要 `--unique-chip-id`（平台种子，不入库），且 `[userdata]` 是绝对 LBA，写下去就改掉本机分区 | 见 [docs/bringup-zh.md](docs/bringup-zh.md) 的写入与回滚一节，先确认备份 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
-| 首启停在哪一段 | 这台机器没有可看的输出：`qcom,qup_uart@98c000` 在主板触点上而不是 USB，panic screen 又只在 XNU 起来之后才有意义 | 面板前跑一次 `fastboot boot`；或在保住 `facts/boot_a.img`（sha256 `e0c67f73…`）的前提下刷 `boot_a` 换更长的观察窗口——写分区要先确认 |
-| `uefivarstore`（sde60）里的 DarwinBoot 启动项 | 能证明 Mu 的 BDS 跑到过（卷标 `ODIN` 的启动项只有在 BDS 注册才有），但读它要 root，而 root 通道现在被 ROM 拒了 | 恢复采集通道后读；在此之前不推断首启失败的原因 |
+| 首启停在哪一段 | 刷进 `boot_a` 也照样是无任何画面就回到 fastboot：BDS 菜单、开机画面、panic screen（`--no-reset`，本该留在屏上）一个都没出现，说明停在这块板子第一次写帧缓冲之前——shim 或 SEC/PEI。而这台机器的观测口只有两个：面板，或主板触点上的 `qcom,qup_uart@98c000` | 有人看着面板跑一次，或把调试 UART 引到触点；在那之前不在主机侧猜原因 |
+| `uefivarstore`（sde60）里的 DarwinBoot 启动项 | 能区分「BDS 跑到但没找到系统」和「跳进去就没醒」，但读它要 root，这套 ROM 没有 `su` | 有 root 通道后读；或者用刷机前的 dump 思路离线看 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 

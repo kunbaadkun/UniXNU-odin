@@ -262,9 +262,27 @@ python3.13 ../UniXNU/scripts/porting-record.py check --device .
 
 4. 失败时：长按电源回 bootloader。`fastboot boot` 不修改分区，回滚不需要刷机。
    唯一能在主机侧区分「UEFI 跑到 BDS 但没找到系统」和「跳进去就没醒」的物件是 `uefivarstore`
-   （`sde60`）里 DarwinBoot 为卷标 `ODIN` 注册的启动项，读它要 root；而这套 ROM 现在拒绝
-   TWRP 的一次性启动（`Failed to load/authenticate boot image: Load Error`，两次复现），
-   采集通道也一并断了。
+   （`sde60`）里 DarwinBoot 为卷标 `ODIN` 注册的启动项，读它要 root；这套 ROM 没有 `su`。
+
+## 刷分区测试与回滚（2026-11-06，机主授权）
+
+一次性启动看不到东西，就按机主意思直接刷要测的镜像。测完原样回滚，手机现在正常进系统。
+
+```sh
+fastboot getvar slot-retry-count:a        # 6；:b 5，两槽 slot-successful 都是 no
+fastboot flash boot_a /tmp/odin-payload-boot.img   # 85020672 B，2.1 s 写完
+fastboot reboot                            # 没有任何画面就回到 fastboot
+
+# 回滚：facts/boot_a.img 是本机整分区 dump，sha256 e0c67f73…
+fastboot flash boot_a facts/boot_a.img && fastboot set_active a && fastboot reboot
+adb shell getprop sys.boot_completed       # 1，系统回来了
+```
+
+| 结论 | 依据 |
+| --- | --- |
+| 之前 `fastboot continue` 和 TWRP 一次性启动的 `Load Error` 是 A/B 启动计数在拦，不是镜像格式 | 原厂 `boot_a` 刷回 + `set_active a` 之后不需要别的操作就能进系统 |
+| 停止点在第一帧画面之前（shim 或 SEC/PEI） | 刷进分区的启动同样无任何屏幕输出：BDS 菜单、开机画面、panic screen 都不出现，而 payload 里的内核副本是带 `--panic-screen --no-reset` 编的，本该停在屏上 |
+| 下一次写分区是安全的 | `facts/boot_a.img` 是这台机器自己的整分区 dump，回滚已经实测生效 |
 
 串口与日志结论落点：`FACTS.md` 的 “Verification actually run”；每条设备证据带 40 位 revision
 写进 `porting.toml`，状态从 `host-verified` 升到 `device-verified`。

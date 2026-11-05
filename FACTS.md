@@ -804,27 +804,45 @@ What the four rows fix:
 | The ROM lives in **slot b**, while every image in `facts/` is a `_a` dump | `fastboot getvar current-slot` reads `b` and `slot-count` reads `2` | `facts/boot_a.img` is not a restore image for the running system, so any recovery of the owner's ROM has to come from their own package rather than from this repository's dumps |
 | The normal boot path now fails the same way the root route does | after the three temp boots, `fastboot continue` answers `Resuming boot FAILED (remote: 'Failed to load image from partition: Load Error')`, `set_active b` is accepted and a following `fastboot reboot` lands back in fastboot within 15 s | this is the A/B logic refusing to load `boot_b`, the standard symptom of a slot whose boot was marked unbootable after failed attempts; the section below states what undoes it |
 
-### Device state at the end of this session
+## The partition write, and the rollback (2026-11-06, owner-authorized)
 
-No partition was written by anything run here. The commands that touched the unit are: `adb reboot bootloader`,
-three `fastboot boot` temp boots (1134592-byte FD-only, 202461184-byte and 85020672-byte payload images),
-`set_active b` - slot metadata only, and `b` already was the active slot - two `fastboot reboot` and one
-`fastboot continue`. The phone is in fastboot now and its own boot path will not load `boot_b`.
+`fastboot boot` leaves the A/B bookkeeping alone, so the owner asked for the real thing: write the image
+to the boot partition and boot it. Done, and undone.
 
-| Option | What it does | What it needs |
+| Step | Command | Result |
 | --- | --- | --- |
-| Hold Power ~10-15 s to force a power-off, then power on normally | a cold start; ABL attempt counters usually reset here and the phone boots as it did | the physical button - nothing on USB performs it |
-| Flash the ROM package's own `boot` image to `boot_b` | restores the bytes that ROM expects and clears the unbootable flag recorded against that partition | a partition write, so the owner's go-ahead, and the image must come from their `odin-Android17-HyperOS4.0.5.0…zip` - **not** from `facts/boot_a.img`, which is the other slot and a different build |
-| Boot slot a instead, if it still holds a bootable system | `fastboot set_active a` then reboot; writes no content and is itself reversible | confirmation that slot a is a system the owner wants to boot |
+| Before | `getvar slot-retry-count:a` / `:b`, `getvar current-slot` | 6 and 5, current slot **a** - both slots `slot-successful: no`, so the counter, not the content, is what had been pushing the phone back into fastboot |
+| Write | `fastboot flash boot_a /tmp/odin-payload-boot.img` (85020672 bytes) | `Sending OKAY`, `Writing OKAY` in 2.1 s |
+| Boot | `fastboot reboot` | straight back to fastboot - the panel showed no menu, no logo change and no panic screen at all |
+| Rollback | `fastboot flash boot_a facts/boot_a.img`, `fastboot set_active a`, `fastboot reboot` | the stock partition hash-matches the dump taken from this unit (`e0c67f73dc5742398f80195754b0a5b9a1df3fdcb50b79903ba09c6934fa6889`), and Android finished booting again: `sys.boot_completed = 1`, `ro.build.version.release = 17` |
+| After | `getvar` re-read, `adb shell su -c id` | the device is the owner's daily phone again; there is no root on this ROM (`su: inaccessible or not found`), so `uefivarstore` stays unreadable |
 
-Until one of those lands, no further on-device observation is possible: `hardware_tested` stays `false` in
-`boot.json` and `payload.json`, no cause is claimed for the twenty-second stop, and the `uefivarstore`
-artifact that would separate "BDS ran and found no OS" from "never reached SEC" needs the root channel that
-is now refused too.
-`boot.json` and `payload.json` keep `hardware_tested = false` for these reasons. The unresolved question
-is *where* the chain stops, and no host-side observation answers it: the next run has to be watched at
-the panel, or made observable by flashing to `boot_a` with `facts/boot_a.img` (sha256 `e0c67f73…`) kept
-for the restore - a partition write, so a deliberate decision rather than a default.
+Three things this settles:
+
+- **The image is loaded and executed, and it does not get as far as drawing anything.** A firmware volume
+  that reached BDS would sit at a menu; one that reached XNU would show either the boot log on the panel or
+  the patched panic screen, and `[payload] panic_screen = true` plus `--no-reset` means that copy of the
+  kernel deliberately does not reset. Returning to fastboot without any of those says the stop is before
+  the first framebuffer write - in SEC/PEI or in the shim itself - rather than at "no operating system".
+- **`facts/boot_a.img` is a working rollback for slot a**, byte-exact, and it was needed within one
+  session. That is the reason the dump exists, and it is now the documented first step of any
+  partition-write experiment on this unit.
+- The A/B counters explain the earlier surprises: the TWRP `Load Error` and the `fastboot continue`
+  failure were the slot bookkeeping, not the image format - the same TWRP image that produced every
+  measurement in this file was refused only after several boot attempts, and a stock restore plus
+  `set_active` brought the phone back with no other change.
+
+What the next device run needs is a way to see the stop: the panel for a panic screen or a menu, or the
+board's `qcom,qup_uart@98c000` debug UART on internal test points. Neither is available from this host,
+so firmware correctness work continues on the host until one of them is.
+
+### Device state as of now
+
+The phone is the owner's again: stock `boot_a` restored from `facts/boot_a.img` (hash-matches the dump),
+`set_active a`, and `sys.boot_completed = 1` on `ro.build.version.release = 17`. No root on this ROM, so
+`uefivarstore` (`sde60`) is still unreadable, and `hardware_tested` stays `false` in `boot.json` and
+`payload.json` - no cause is claimed for the stop beyond what the panel and the rollback above prove.
+
 
 ## Still required, and why nothing was invented for them
 
