@@ -125,6 +125,7 @@ sh package/run-tests.sh
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 固件到 XNU 的那一段还没接上机 | 文档「Required integration」要求的六个模块里，本 FD 原先只有 DiskIo 与 Fat 两个；补上之后复查又发现 `UniXNURamDiskDxe`/`DarwinBoot` 只在 `APRIORI.inc` 里，而 FV 的内容清单是 `DXE.inc`，GenFds 对只在 APRIORI 出现的模块一声不响地丢掉——编译过 ≠ 打进去。第二处缺口在共享树：upstream Mu-Silicium 的 SEC 根本不保存 x0（`grep -rni EntryArg` 在 `Silicon/Silicium`、`Common/Mu`、`Common/Mu_OEM_Sample` 全空），所以 `UniXNURamDiskDxe` 只会打印 `no entry argument HOB` | 六件现在逐字节在 `FVMAIN.Fv`（按 `FILE_GUID` 与 `UNIXNURAMDISK`/`DarwinBoot` 字符串各命中数核对），SEC 的 x0→GUID HOB 由 `apply-odin-sec-patch.py` 打上，FD 偏移 `0xcb78` 即那 16 字节；FD 仍 0x200000，两个镜像已重打待 `fastboot boot`，读 `UNIXNU.TXT` 与 `DARWINBOOT: command line:` |
 | 设备目前需要人工恢复 | 用 `--panic-screen --no-reset` 跑 payload 那次之后，手机既不回 fastboot 也不出现在 USB 上，主机做任何事都没用 | 长按电源 10–15 秒强制重启 → `fastboot flash boot_a facts/boot_a.img` 还回机主系统；之后的无人值守轮次一律用 `entry_probe_reset_delay = 6` |
+| 根挂载需要一次 OS profile 决定 | 本机内核是「打过补丁的 prelinked cache」，而 `build-arm-driver.py` 那套驱动归档要 XNU **源码构建**的 compile record（`build/xnu/ios-obj/…/IOPlatformExpert.cpo.json`，实测 FileNotFoundError）；没有存储驱动，XNU 就挂不上根 | 二选一：换源码构建的 OS profile（文档明确说 iOS 17 历史结果不算这条路的资质），或接受「启动到内核入口为止」。这是决定，不是任务，见 FACTS 的 unattended round 一节 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 

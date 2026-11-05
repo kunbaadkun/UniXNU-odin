@@ -1211,6 +1211,24 @@ descriptor the map disagrees with, a FAT volume ABL staged where the map says it
 kext list this profile does not want. That is what `fdt handoff:` and the stage trace are for, and what
 `scripts/read-boot-trace.py` turns into a verdict.
 
+### The unattended round closed with the unit still unreachable (2026-11-06, 04:20-06:21)
+
+Two watchers polled `fastboot devices` and `adb devices` for `11b5d7c3` across the whole round - one
+ending 05:5x and a second running to 06:21:57 - and neither ever saw the board. That is the expected
+state after a payload boot that produced no USB: the recovery is a physical 10-15 s power-key hold, so
+no host-side work can unblock it, and nothing was claimed beyond what the FD-only run already proved.
+
+What the round did instead, all of it host-verified and pushed: the two FV/SEC defects above, the GIC
+patch recovered from the wrong absence claim, the `fdt handoff:` and `memory map:` lines the first
+future run will read, `scripts/read-boot-trace.py` as the single command for that run, the nine-link
+chain table, and the archive gate recorded where a future reader will hit it.
+
+The open fork is a decision, not a task: `ipados-17.7.11-21H461` is a patched-prelinked-cache profile,
+which cannot carry a driver archive at all (no `ios-obj` compile records), so root mount needs either a
+source-build OS profile - the route the docs mark as not qualified for historical iOS 17 results - or
+an explicit acceptance that odin boots as far as kernel entry and no further. Everything before that
+line is ready; the images are staged and the instruments are in the firmware.
+
 ## Still required, and why nothing was invented for them
 
 
