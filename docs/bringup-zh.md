@@ -404,6 +404,23 @@ DiskIo/Partition/UFSDxe/Fat 之后，还在 APRIORI DXE 里排了顺序，所以
 带这个驱动的固件还有一条行为保证：40 秒内没有走到 `ReadyToBoot`，它就再刷一次日志并**自己冷复位**，
 所以无人值守的轮次不会把手机留在一个既读不到、也唤不醒的画面上。
 
+一条命令跑完「启动—读回—下结论」：
+
+```sh
+cd UniXNU-odin
+python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v8.img
+# 已有拉回的文件时不必连设备：
+python3.13 scripts/read-boot-trace.py parse facts/boot-trace/20261106-050702/
+```
+
+它做四件事，且每一件失败都**不写任何东西**：确认 `fastboot getvar product` 是 `odin`（不是就退出，
+防止碰错机器）→ `fastboot boot` 一次性启动 → 等设备自己回来 → 挂载 logfs 拉回 `UNIXNU.TXT` 与
+`UefiLog0..4.txt`，然后打印结论（ABL 走到了哪条消息、我们的最后一个阶段、`fdt handoff` 的含义、
+`blockio/fs/gop` 计数的变化）。三种结局各有明确出口：拿不到 root（说明 boot_a 不是 recovery）、
+设备既不回 fastboot 也不回 adb（就是 FACTS 记的挂住状态，只能长按电源键）、以及 `map=FREE-MEMORY`
+（这次启动的 payload 结论不可信）。判定逻辑本身进主机测试：`sh package/run-tests.sh` 的第 14 项
+`boot-trace` 会跑 `--self-test`，用它不会静默出错的样例断言每条结论。
+
 注意 EFI 变量这条路在本机不落盘：厂商 BDS 自己打印 `INFO: UEFI NV tables are enabled as VOLATILE!`，
 刷完一次启动后 `uefivarstore`（`sde60`）仍只有原有 14 个变量——文件是唯一可靠的仪器。
 

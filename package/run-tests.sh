@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and run every host suite in this package. Requires a C11 compiler and a UniXNU
+# Build and run every host suite in this package. Requires a C11 compiler, python3 and a UniXNU
 # checkout next to this repository for the GENI SPI component sources.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,4 +48,5 @@ run power-board    "$out/power-tests"
 run gpu-power      "$out/gpu-power-tests"
 run ufs-transport  "$out/ufs-transport-tests"
 run ufs-smmu       "$out/ufs-smmu-tests"
+run boot-trace     python3 "$here/../scripts/read-boot-trace.py" --self-test
 exit $status

@@ -92,6 +92,7 @@ sh package/run-tests.sh
 | `gpu-power` | 分阶段上电、投票位、GDSC 状态判定 |
 | `ufs-transport` | UTRD 字段、响应头、adopt 顺序、失败隔离 |
 | `ufs-smmu` | SMR/S2CR/CBAR 规划、接管复位、拒绝路径 |
+| `boot-trace` | `scripts/read-boot-trace.py` 的读回判定：ABL 消息顺序、`fdt handoff` 三种失败、缺 HOB 归因到预检第 6 条、`map=FREE-MEMORY` 的告警 |
 
 ## 闸门
 
@@ -132,11 +133,12 @@ sh package/run-tests.sh
 
 | 目的 | 命令 | 期望 |
 | --- | --- | --- |
-| 主机测试 | `sh package/run-tests.sh` | 13 行 `all checks passed` |
+| 主机测试 | `sh package/run-tests.sh` | 14 行 `all checks passed` |
 | CI 主机测试 | `.github/workflows/host-tests.yml` | 每次 push 重跑同一套件 |
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
 | 结构预检 | `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches`（`example` 已解除，不再需要临时副本抬标志） |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
+| 启动读回 | `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v8.img`（离线解析用 `parse <dir>`） | 一条 `fastboot boot`（不写分区）→ 自己结束 → 挂载 logfs 拉回 `UNIXNU.TXT` 与 `UefiLog*.txt` → 打印结论；拿不到 root 或整机挂住时**明确停下并报出原因**，不做任何写入 |
 | UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
 | 板级预检（`[firmware] preflight` 七条） | 由 `./unixnu firmware` 一次跑完（`$UNIXNU_UEFI` 即构建检出）；单跑前六条用 `UNIXNU_UEFI=../uefi-odin`，第七条 `python3 scripts/apply-odin-sec-patch.py` 必须 `UNIXNU_UEFI=../Mu-Silicium`（它改的是检出里的 `Silicon/Silicium`，`--check-only` 只验证不落笔） | 七条都退出 0，第五条打印 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`，第六条打印 `apply-odin-sec-patch: Sec-EntryArg.patch applied to ../Mu-Silicium (f971025b5)`，末条打印 `build-odin-dtb: …/build/odin/odin.dtb (476052 bytes)`；未钉住归档时前两条如实报告走本机 dump |
 | 固件构建 | `./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8` | `firmware: …/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`，2,097,152 B；`FVMAIN.Fv` 内可逐字节命中 `DSDT.aml`，五个 UniXNU/odin 模块的 `FILE_GUID` 各命中 2 次，FD 偏移 `0xcb78` 是 SEC 的 entry-arg HOB GUID |
