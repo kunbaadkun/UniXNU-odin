@@ -8,17 +8,20 @@ summary = "Xiaomi Mi MIX 4 (Snapdragon 888+). Inputs and shared-support gaps liv
 
 [[area]]
 id = "configuration"
-status = "planned"
+status = "host-verified"
 components = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "feeds.toml", "configs/**", ".gitmodules", ".github/**", ".gitignore"]
+paths = ["board.toml", "feeds.toml", "configs/**", ".gitmodules", ".github/**", ".gitignore", "scripts/collect-device-inputs.sh"]
 inputs = ["Identify the configuration hardware, resources and existing component interfaces for this board."]
 configuration = ["Record the board.toml fields, DTS properties and defconfig values used for configuration."]
 procedure = ["Follow the configuration stage in the porting guide and record the actual commands."]
-findings = ["Collect the first configuration observation, its cause when established, and the resulting implementation decision."]
+findings = ["board.toml, feeds.toml and odin_defconfig resolve; the ADT generator accepts the board and publishes /chosen/boot-manifest-hash; the release preflight enumerates 60 patches before the example gate. The inputs that remain are the ones only the unit can supply, and scripts/collect-device-inputs.sh gathers them read-only after refusing any product other than odin."]
 completion = ["All source pins resolve; every selected component has a record; status shows the intended overrides and patch order."]
-limits = ["Hardware inputs and implementation are pending for this example board."]
-next_action = ["Inventory the required configuration inputs before implementation."]
-evidence = []
+limits = ["Userdata geometry, the DRAM size, the root volume UUID and the retail SKU are still unmeasured; board.example stays true."]
+next_action = ["Run scripts/collect-device-inputs.sh on the odin unit and fill the printed [userdata] block."]
+evidence = [
+    { kind = "host", reference = "scripts/collect-device-inputs.sh", command = "scripts/collect-device-inputs.sh", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "identity guard refuses a non-odin unit (exercised against a connected clover device) and the geometry path converts 512-byte start/size to the 4096-byte LBA pair, warning instead of emitting unaligned values; exercised with a scripted adb, since the odin unit was not attached" },
+    { kind = "host", reference = ".github/workflows/host-tests.yml", command = "sh package/run-tests.sh", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "the same thirteen suites the local run passes, run on every push with UniXNU checked out beside the device repository for the GENI sources" }
+    ]
 
 [[area]]
 id = "firmware"
