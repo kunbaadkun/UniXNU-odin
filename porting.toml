@@ -20,7 +20,7 @@ limits = ["Userdata geometry, the DRAM size, the root volume UUID and the retail
 next_action = ["Run scripts/collect-device-inputs.sh on the odin unit and fill the printed [userdata] block."]
 evidence = [
     { kind = "host", reference = "scripts/collect-device-inputs.sh", command = "scripts/collect-device-inputs.sh", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "identity guard refuses a non-odin unit (exercised against a connected clover device) and the geometry path converts 512-byte start/size to the 4096-byte LBA pair, warning instead of emitting unaligned values; exercised with a scripted adb, since the odin unit was not attached" },
-    { kind = "host", reference = ".github/workflows/host-tests.yml", command = "sh package/run-tests.sh", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "the same thirteen suites the local run passes, run on every push with UniXNU checked out beside the device repository for the GENI sources" }
+    { kind = "host", reference = ".github/workflows/host-tests.yml", command = "sh package/run-tests.sh", revision = "a8182d2e0fe29a8fbd78fae66a6b1818a5df205f", result = "the same thirteen suites the local run passes, run on every push with UniXNU and its QcomGeniSpi submodule checked out beside the device repository; the first two runs proved the checkout layout is itself a dependency, failing on a missing GeniSpi.c until the device was placed under 'device' and submodules were fetched" }
     ]
 
 [[area]]

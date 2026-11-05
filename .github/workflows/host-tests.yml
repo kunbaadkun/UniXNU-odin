@@ -16,6 +16,7 @@ jobs:
         with:
           repository: UniXNU/UniXNU
           path: UniXNU
+          submodules: recursive   # QcomGeniSpi is a submodule; the touch-bus suite compiles it
       - name: suites
         working-directory: device
         run: sh package/run-tests.sh
