@@ -1186,6 +1186,31 @@ without a Data seed, which is the same gate seen from the other side.
 4. `fastboot flash boot_a facts/boot_a.img`, `set_active a`, reboot, and check
    `getprop sys.boot_completed` is `1` - the owner's phone, unchanged apart from what was read.
 
+### The chain from ABL to XNU, link by link, read in the sources (2026-11-06)
+
+The static half of the handoff, end to end, with the file and line each link comes from. Nothing here
+is inferred from a boot - the boot is what is still missing - but every link now has a place where it
+is either produced or refused:
+
+| # | Link | Where it is carried | What says it is the right shape |
+| --- | --- | --- | --- |
+| 1 | ABL leaves the *applied* device tree (base + dtbo) in x0 | `facts/odin-fdt.dts`, `androidboot.dtbo_idx=26` | the SoC DTB section above: with the vendor base tree the vendor log reaches `Apply Overlay total time` then `Start EBS` |
+| 2 | BootShim keeps x0 while copying the FD and jumping | `uefi-odin/BootShim/BootShim.S` (`mov x20, x0` … `br x5`, byte-identical to sheng) | no instruction between entry and `br x5` writes x0 |
+| 3 | SEC stores x0 and publishes it as a HOB | `Resources/Patches/Sec-EntryArg.patch` | `Sec.map` has `gSecEntryArg0` at `0x790b8`; the HOB GUID's 16 bytes sit in the FD at `0xcb78` |
+| 4 | `UniXNURamDiskDxe` reads `/chosen linux,initrd-start/end` and installs Block Io | `UniXNU/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c`, `[Depex] TRUE` | its static `mEntryArgHobGuid` equals the HOB GUID; the driver's FILE_GUID counts twice in `FVMAIN.Fv` |
+| 5 | Fat binds that volume and produces SimpleFileSystem | `FatPkg/EnhancedFatDxe` + `DiskIoDxe`, both in the FV | the trace driver picks the volume by proving it owns `UEFILOG0.TXT`, so a mounted logfs is visible as `fs=` counts |
+| 6 | The menu reads `EFI/UniXNU/unixnu.toml` on it | `UniXNULib/Config.c:1555` enumerates every SimpleFileSystem handle; path from `PcdUniXNUConfigPath`, whose `UniXNUPkg.dec:45` default is exactly `\EFI\UniXNU\unixnu.toml`; `payload.py:243` writes the file to that path | neither board overrides the PCD, so payload layout and reader agree by construction |
+| 7 | `loader = "firmware"` means the in-FD loader is called | `payload.py:222` emits **no** `[[driver]] path = "Payloads/DarwinBoot.efi"` line for that setting, so the caller must find a protocol | `UniXNULib/Boot.c:58` does `LocateProtocol (&gUniXNULoaderProtocolGuid)`, and refuses with `xnu: no loader protocol installed; UniXNU does not provide one` |
+| 8 | DarwinBoot produces that protocol, at the right revision | `DarwinBootPkg/Driver/DarwinBoot.inf` `[Protocols] gUniXNULoaderProtocolGuid ## PRODUCES`; `DarwinBoot.c:842` `mLoader = { UNIXNU_LOADER_REVISION, Boot }` | both sides include `UniXNUPkg/Include/Protocol/UniXNULoader.h`, where `UNIXNU_LOADER_REVISION` is `0x00020000`, so the revision check at `Boot.c:64` cannot fail from a header fork; DarwinBoot has no `[Depex]`, so it dispatches in the DXE phase like `UniXNURamDiskDxe` |
+| 9 | The request carries kernel, DT and initrd as far as XNU | `UniXNULoader.h` `UNIXNU_LOADER_BOOT_REQUEST`: `Volume`, `KernelPath`, `BootArgs`, `DeviceTree`, `Ramdisk`, kext tail | `payload.py` writes `path = "Payloads/kernel.macho"` and, with a Data seed, `initrd = "Payloads/scratch-data.img"` - the fields that fill that struct |
+
+What is *not* closed by this table, and is the reason it is written down: every row is a shape check,
+not an observation. Rows 1-3 have been seen working on the unit (the vendor log), rows 4-9 have never
+run anywhere on this hardware, and each of them can still fail for a reason a source cannot show - a
+descriptor the map disagrees with, a FAT volume ABL staged where the map says it may be allocated, a
+kext list this profile does not want. That is what `fdt handoff:` and the stage trace are for, and what
+`scripts/read-boot-trace.py` turns into a verdict.
+
 ## Still required, and why nothing was invented for them
 
 
