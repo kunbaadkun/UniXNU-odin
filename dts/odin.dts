@@ -7,6 +7,12 @@
 //                                 qcom,board-id = <0x10008 0>; xiaomi,board-id = <0x7 0>
 // Xiaomi built odin on the MTP reference base, which keeps the platform-id problem mild.
 // The fixed reserved-memory regions come from sm8350.dtsi, as they do in the vendor tree.
+//
+// qcom,msm-id is not decoration. The vendor ABL scans the DTB appended to the boot image for a
+// SoC-level device tree and refuses the handoff without one: with only the two lines above this
+// unit answered `No match found for Soc Dtb type` / `Error: Appended Soc Device Tree blob not
+// found` and went back to fastboot, so the shim was never entered. The list below is this unit's
+// own applied tree (facts/odin-fdt.dts:6), so it matches by construction rather than by guess.
 
 /dts-v1/;
 /include/ "sm8350.dtsi"
@@ -14,14 +20,17 @@
 / {
     model = "Odin based on Qualcomm Technologies, Inc SM8350";
     compatible = "xiaomi,odin", "qcom,lahaina-mtp", "qcom,lahaina", "qcom,mtp";
+    qcom,msm-id = <0x19f 0x20001 0x1c8 0x20001 0x1f5 0x20001>;
     qcom,board-id = <0x10008 0>;
     xiaomi,board-id = <0x7 0>;
 
-    // REQUIRED: the vendor tree only carries a placeholder (lahaina.dtsi:40, reg = <0 0 0 0>)
-    // filled in by XBL. Replace with the value this board and SKU reports:
-    //   adb shell dtc -I fs -O dts /proc/device-tree | grep -A2 memory@
-    // 8 GB and 12 GB LPDDR5 SKUs exist, and DRAM starts at 0x80000000 where hyp_mem is
-    // carved out at 0x80000000/0x600000, so the usable window is not the whole range.
+    // Measured on unit 11b5d7c3, from the vendor UEFI's own boot log on the logfs volume:
+    //   Rank 0 size = 8192 MB, Rank 1 size = 0 MB
+    //   Total Installed RAM : 8192 MB (0x0200000000)
+    //   Total Available RAM : 8087 MB (0x01F9700000), as 0x80000000 + 0x39700000 and
+    //   0xC0000000 + 0x1C0000000 - so DRAM ends at 0x280000000 and the 105 MB the first gap
+    //   loses is XBL's own reservation, not missing memory. The 8 GiB below is the installed
+    //   size; this unit is not the 12 GB SKU.
     memory@80000000 {
         device_type = "memory";
         reg = <0 0x80000000 0x2 0x0>;

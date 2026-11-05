@@ -836,12 +836,111 @@ What the next device run needs is a way to see the stop: the panel for a panic s
 board's `qcom,qup_uart@98c000` debug UART on internal test points. Neither is available from this host,
 so firmware correctness work continues on the host until one of them is.
 
+**Both of those last sentences are now superseded.** The stop has a cause (section below), and the board
+does keep a host-readable firmware log - it was in `facts/` all along under the name `logfs`.
+
+## The logfs channel, and the two DTB defects (2026-11-06, unit 11b5d7c3)
+
+The owner booted TWRP again, which restores the root route the paragraph above said was closed. That
+route produced the single most useful artifact this port has: `/dev/block/by-name/logfs` (`sda13`) is a
+MSDOS FAT volume holding `UefiLog0.txt` .. `UefiLog4.txt`, 65536 bytes each, **one boot per file**,
+rotated oldest to newest. It is the vendor UEFI's own console log, written by ABL, and it survives into
+whichever OS boots next - so a boot that produces no panel output and no USB output still leaves a full
+trace behind. Read it with:
+
+```sh
+adb shell 'mkdir -p /dev/logfs && mount -t vfat /dev/block/sda13 /dev/logfs'
+adb pull /dev/logfs/UefiLog1.txt
+```
+
+Every boot in this section is a one-shot `fastboot boot` of an FD-only image - no partition was written
+to reach these results, and the retry counters confirm it (`A/B retry count NOT decremented`).
+
+| Attempt | Appended DTB | Last ABL lines before it went back to fastboot | Reading |
+| --- | --- | --- | --- |
+| `boot_a` image as packed on 2026-11-06 morning | this port's own `dts/odin.dts` tree, 6955 B, 53 nodes, `qcom,board-id = <0x10008 0>`, **no `qcom,msm-id`** | `Decompressing kernel image total time: 253 ms` / `No match found for Soc Dtb type` / `Error: Appended Soc Device Tree blob not found` | the handoff never happened. ABL decompressed `gzip(BootShim + FD)` fine, then rejected the image on its device tree and returned to fastboot in ~2 s |
+| same, plus `qcom,msm-id = <0x19f 0x20001 0x1c8 0x20001 0x1f5 0x20001>` (this unit's applied tree, `facts/odin-fdt.dts:6`) | 7003 B, 53 nodes | `ApplyOverlay: ufdt apply overlay failed` / `Error: Dtb overlay failed` | the SoC-type check is now satisfied; ABL moved on to applying the `dtbo_a` overlays onto our blob and failed, because a 53-node hand-written tree has no `/__symbols__` node for the overlay fixups to resolve |
+| same FD, DTB replaced by the vendor's base SoC tree | `qcom,lahaina` V2.1 base DTB, 476052 B, 3043 nodes, `/__symbols__` present, `qcom,msm-id = <415 131073 456 131073 501 131073>` | `Apply Overlay total time: 2494 ms` / `Update Device Tree total time: 50 ms` / `Shutting Down UEFI Boot Services: 10449 ms` / `Start EBS [10449]` | **the firmware is handed control.** ABL ran ExitBootServices and jumped the entry point, which is the first time this port's FD has been executed on hardware |
+
+So the boot image's device tree is not a detail this port can author, and the earlier framing - "the
+firmware volume is what matters, the DTB is a formality" - was wrong twice over:
+
+| Requirement | Evidence | Consequence |
+| --- | --- | --- |
+| The appended blob must be an **SoC-level** tree, carrying `qcom,msm-id` for this chip | the first row above; the values 415/456/501 at version `0x20001` are also what `facts/odin-fdt.dts:6` shows for this unit, and the vendor base DTB in `vendor_boot_a` agrees | `dts/odin.dts` now carries `qcom,msm-id` (documented, quoted from the unit), and the value doubles as the confirmation that this unit is the V2.1 silicon |
+| It must be **overlay-capable**: the same `/__symbols__` node the vendor's base tree has | the second and third rows; ABL applies `dtbo_a` (`androidboot.dtbo_idx = 26`) onto whatever the boot image appends | `[bootimg] dtb` cannot be produced from this port's own dts. It has to be the vendor base SoC DTB, which is a vendor blob: `scripts/build-odin-dtb.py` must extract it from the pinned official package (`vendor_boot.img`, at `0x1ca000` of this unit's `vendor_boot_a`) rather than compile a substitute. Until that producer change lands, the packer needs `--dtb` pointed at the extracted blob |
+| Nothing in the boot image's device tree is read by this port's firmware | the FD is a UEFI firmware volume with its own ACPI tables; the tree exists to satisfy the vendor loader | `dts/odin.dts` stays the source of the ADT/DSDT cross-checks it already feeds, and stops pretending to be the boot image's device tree |
+
+The same logs settle four inputs this file had listed as unmeasured:
+
+| Fact | Value, straight from the vendor UEFI's log | Where it lands |
+| --- | --- | --- |
+| Installed DRAM | `Rank 0 size = 8192 MB, Rank 1 size = 0 MB`; `Total Installed RAM : 8192 MB (0x0200000000)`; `Total Available RAM : 8087 MB (0x01F9700000)` as `0x80000000 + 0x39700000` and `0xC0000000 + 0x1C0000000` | the last firmware-only input in the `MemoryMapLib` header comment; DRAM ends at `0x280000000` and the 105 MB gap below `0xC0000000` is XBL's reservation, not missing memory. `dts/odin.dts` `memory@80000000` |
+| LPDDR5 grade and speed | `LP5 DDR detected`, `DDR Frequency, 1555 MHz`, `Current DDR Freq = 1709 MHz`, `Max enabled DDR Freq = 3196 MHz` | recorded, unused by the firmware |
+| Framebuffer | `DisplayDxe: pFrameBufferBase = 0xEA600000`, `uFrameBufferSize = 10368000` (= 1080 x 2400 x 4) | confirms the `Display Reserved` row of `MemoryMapLib` and the panel geometry; the splash is live at the moment ABL jumps |
+| Panel part, in the vendor firmware's own words | `DisplayDex: MDPPLATFORM_PANEL_K8_CSOT_NT37701_FHD_PLUS_DSC_CMD`, `androidboot.oled_panel_id=K8_0A` | the K8 name in this file now has a display-driver IC: Novatek NT37701 on a CSOT cell, DSC command mode |
+
+One more signal comes out of the same files, and it is the one that will grade the next runs:
+`pureason` is the PMIC power-on reason the vendor loader prints and re-publishes in the cmdline
+(`bootinfo.pureason`). `40011` accompanies a normal handoff into a working kernel (TWRP, twice), `800001`
+accompanies the Android boot, and the attempt that reached `Start EBS` reports `40001`. The stop that
+follows a handoff therefore has a code, which is a second instrument to read alongside the trace file.
+
+### The payload boot: the phone stopped coming back (2026-11-06, 04:12)
+
+The same FD, the same vendor base DTB, and this time the 80 MiB payload volume as the ramdisk
+(`boot.img` 85,491,712 bytes, `download:05188000`), one-shot `fastboot boot` - nothing written to any
+partition. It behaved differently from every boot before it:
+
+| Run | USB after the handoff | Host can reach it again |
+| --- | --- | --- |
+| FD only, no payload, trace driver in | enumerated as `Xiaomi Mi MIX 4` for ~3 min, then a cold boot that went back to fastboot | yes, by itself |
+| FD + payload volume | **absent from the USB bus entirely**, no enumeration at 1 s resolution for 45 s, no fastboot, no adb | no |
+
+Two readings fit, and they are not distinguishable from this host: the firmware reached
+ExitBootServices and handed off to XNU, which then either panicked onto the patched panic screen
+(`--panic-screen --no-reset` deliberately does not reset) or is running with no USB driver at all; or
+the firmware hung with its USB function down. What tips it towards the first is that the boot before
+it, with the same firmware and no payload, did bring USB up and did return - the payload volume
+changed the behaviour, which is what a handoff does.
+
+Either way the instrument already recorded the answer, and it is sitting on the device:
+`UNIXNU.TXT` on logfs (the trace driver writes on `BeforeExitBootServices`, so a handoff leaves the
+whole buffer behind) and the firmware's own flush of the vendor `ULogDxe` buffer into the next
+`UefiLogN.txt`, which is the full DEBUG stream. Both need a mount, which needs recovery.
+
+**Recovery is a physical action, so it is written down rather than guessed at.** Hold power for
+10-15 s until the phone reboots; it comes back into ABL fastboot (`boot_a` still holds TWRP, nothing
+of the owner's ROM was touched). Then:
+
+```sh
+fastboot flash boot_a facts/boot_a.img && fastboot set_active a && fastboot reboot   # owner's ROM
+fastboot boot ~/Downloads/twrp-3.7.0_11-0-odinx.img                                  # or straight to root
+adb shell 'mkdir -p /dev/logfs && mount -t vfat /dev/block/sda13 /dev/logfs'
+adb pull /dev/logfs/UNIXNU.TXT          # the firmware's own trace, if there is one
+```
+
 ### Device state as of now
 
-The phone is the owner's again: stock `boot_a` restored from `facts/boot_a.img` (hash-matches the dump),
-`set_active a`, and `sys.boot_completed = 1` on `ro.build.version.release = 17`. No root on this ROM, so
-`uefivarstore` (`sde60`) is still unreadable, and `hardware_tested` stays `false` in `boot.json` and
-`payload.json` - no cause is claimed for the stop beyond what the panel and the rollback above prove.
+The phone is **hung at the payload boot above** - no USB, no fastboot, no adb - and only the physical
+power-button hold brings it back. `current-slot` is **a**, `slot-retry-count:a` read 6, and `boot_a`
+still holds TWRP rather than the owner's stock boot, because the one-shot route to recovery is refused
+by this ROM's authentication (`Failed to load/authenticate boot image: Load Error`) while a flashed
+`boot_a` boots it fine. Nothing of the owner's system partition was written; restoring
+`facts/boot_a.img` and rebooting returns the phone to normal, and that restore is the first thing to
+do once the device is reachable again.
+
+Two things the FD-only run ruled out, both recorded here because they change the instrument design:
+
+| Observation | Evidence | Consequence |
+| --- | --- | --- |
+| The variable sink is not usable on this board | the vendor's own BDS banner says `INFO: UEFI NV tables are enabled as VOLATILE!`, and a fresh 512 KiB read of `uefivarstore` (`sde60`) after the run still holds only the 14 stock variables, with no `OdinBringupTrace` and no ASCII of the trace buffer anywhere in it | a second-stage UEFI's `SetVariable` does not reach flash here, so the logfs file is the only persistent sink and the trace has to survive without a fallback |
+| The trace driver never dispatched (or never found a volume) in the FD-only run | no `UNIXNU.TXT` on the mounted logfs volume after that boot, while the five `UefiLogN.txt` files are present and current | the next build moves it earlier - `Include/APRIORI.inc` rather than the end of `Include/DXE.inc`, since the storage stack it depends on is itself inside APRIORI - and stops treating a late dispatch as the same measurement |
+
+`hardware_tested` stays `false` in `boot.json` and `payload.json`: what is proven is that ABL hands
+control to the firmware volume, and that adding the payload volume changes what the boot does next.
+Neither is yet a claim about XNU running.
+
 
 
 ## Still required, and why nothing was invented for them

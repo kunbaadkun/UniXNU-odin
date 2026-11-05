@@ -20,7 +20,7 @@
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 已上机：三次一次性启动 + 一次刷进 `boot_a`，全部是无任何画面就回到 fastboot；已用 `facts/boot_a.img` 原样回滚，手机正常进系统 | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；仍无画面，下一步用 logfs 读回固件自己的 trace | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
@@ -56,8 +56,10 @@
 | eUFS | Samsung KLUEG8UHDC-B0E1 rev 0200，逻辑块 4096 B | 存储 |
 | userdata | sda33，4K LBA 2967552..61844474（58876923 块） | `board.toml [userdata]` |
 | boot_a | sde12，192 MiB，sha256 `e0c67f73…` | 回滚备份 |
-| DRAM | 8 GB SKU；DT 7.897 GiB（8 GiB 窗口内），MemTotal 7378824 kB | ADT 单段 8 GiB |
-| 面板 | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`，`mi,panel-id <0x4b38 0x420200>`，1 片/包 | 面板 XML 与 DSC |
+| DRAM | 8 GB SKU；厂商 UEFI 自报 `Total Installed RAM : 8192 MB (0x200000000)`、`Available 8087 MB`＝`0x80000000+0x39700000` 与 `0xC0000000+0x1C0000000`；DT 7.897 GiB，MemTotal 7378824 kB | ADT 单段 8 GiB；内存图注释里「没量过的真实容量」已闭合 |
+| framebuffer | 厂商 `DisplayDxe: pFrameBufferBase = 0xEA600000`、`uFrameBufferSize = 10368000`（1080×2400×4） | 印证 `MemoryMapLib` 的 `Display Reserved` 行与面板几何 |
+| 面板 | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`、`mi,panel-id <0x4b38 0x420200>`；固件侧型号 `MDPPLATFORM_PANEL_K8_CSOT_NT37701_FHD_PLUS_DSC_CMD`、`oled_panel_id=K8_0A` | 面板 XML 与 DSC；驱动 IC = Novatek NT37701（CSOT 面板） |
+| SoC 版本 | `qcom,msm-id = <415 131073 456 131073 501 131073>`＝本机 DT 与 `vendor_boot` 基座树一致 | `dts/odin.dts`、V2.1 硅片 |
 | xbl_a | 8 MiB，sha256 `14ef0bd6…`，内含 2564096 B 的 EDK II 卷（偏移 0x93000） | `Binaries/odin` 来源 |
 | boot 头 | `header_version = 3`（偏移 40 的 u32），kernel/tags/page 字段在 v3 移到 vendor_boot | `board.toml [bootimg]` |
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
@@ -65,7 +67,8 @@
 | 一次性启动实测 | 85,020,672 B 被接受并 `Booting OKAY`；202,461,184 B 在 `Booting` 中途断；`max-download-size` 是 805306368 B，所以不是下载缓冲的限制 | `[payload] size_mib = 80`（镜像还得装得进要刷的分区） |
 | 活动槽位 | `slot-count: 2`；`current-slot` 在一次失败启动链里从 `b` 变成 `a`（ABL 自动切槽），而 `facts/` 里的镜像全是 `_a` 的 dump | 本仓库的 dump 能原样回滚槽位 a |
 | A/B 启动计数 | `slot-retry-count:a` 6、`:b` 5，两槽 `slot-successful` 都是 no | 计数耗尽就把手机打回 fastboot；原厂 `boot_a` 刷回 + `set_active a` 即恢复 |
-| root 采集通道 | TWRP 一次性启动被拒（`Load Error`）发生在几次启动失败之后，原厂 `boot_a` 刷回 + `set_active a` 就能正常进系统，所以那是 A/B 启动计数在拦，不是镜像格式问题；但这套 ROM 本身没有 `su` | 采集要 root：要么这台机器有 root 的槽位/包，要么把 TWRP 重新一次性启动试一次（先记下 `slot-retry-count`） |
+| root 采集通道 | 一次性 `fastboot boot` TWRP 会被这套 ROM 拒（`Load Error`），但把 TWRP 写进 `boot_a` 再 `fastboot reboot` 就进得去 recovery 拿 root；原厂 ROM 本身没有 `su` | 采集 root：`fastboot flash boot_a twrp.img` → `reboot` → 完事再 `fastboot flash boot_a facts/boot_a.img` |
+| 固件观测通道 | `logfs`（sde13）是 FAT 卷，放着厂商 UEFI 自己的日志 `UefiLog0..4.txt`，每个启动一个文件、64 KiB、滚动保留约 5 次启动，重启不丢 | 面板看不到、串口在内测点的情况下，这是唯一能读回「交接走到哪一步」的仪器；见 [FACTS.md](FACTS.md) |
 | 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
 ## 主机测试

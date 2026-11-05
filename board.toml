@@ -85,18 +85,29 @@ ENABLE_SECUREBOOT = 0
 
 # [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
 # docs/porting/packaging.md: the boot image's device tree is relative to the build tree and a
-# firmware preflight script builds it, so scripts/build-odin-dtb.py compiles device:dts/odin.dts
-# with the SoC feed's dts directory and writes exactly this path. bootimg.build() appends the blob
-# after gzip(shim + firmware volume) and loads it at base + tags_offset, and it refuses anything
-# whose first four bytes are not the FDT magic.
+# firmware preflight script builds it. scripts/build-odin-dtb.py writes exactly this path, and what
+# it writes is the vendor's own base SoC tree, sliced out of a vendor_boot image - not a tree this
+# port compiles. Measured on unit 11b5d7c3 on 2026-11-06: without qcom,msm-id the vendor ABL refuses
+# the handoff (No match found for Soc Dtb type), with it but without a /__symbols__ node it fails the
+# dtbo overlay step (ufdt apply overlay failed), and with the vendor base tree both pass and the boot
+# reaches Start EBS, which is the handoff into this port's firmware volume. dts/odin.dts stays the
+# source of the payload's hardware tree (unixnu/devicetree.py compiles it from [device_tree]).
+# bootimg.build() appends the blob after gzip(shim + firmware volume) and refuses anything whose
+# first four bytes are not the FDT magic.
 # This unit's own boot_a carries header_version 3 (the u32 at offset 40 of facts/boot_a.img,
 # sha256 e0c67f73...). Its kernel_addr, tags_addr and page_size words are zero or junk, which is
 # what header v3 does: the kernel, cmdline and page size live in vendor_boot, and the boot image
 # only carries the shim, the firmware volume and the DTB. So the base and offsets below come from
-# this port's own firmware layout, not from the stock header.
+# this port's own firmware layout, not from the stock header - and header_version 1 with an appended
+# base tree is what this ABL demonstrably boots (the three runs recorded in FACTS for 2026-11-06).
 
 [bootimg]
 dtb = "build/odin/odin.dtb"
+# Searched in order; the first that exists is used, so the digest-pinned official package wins over
+# a device dump when both are present. facts/ is Git-ignored and holds this unit's own read-only
+# dump, which is the route that works before [firmware.image] is pinned.
+dtb_sources = ["cache:vendor_boot.img", "device:facts/vendor_boot_a.bin"]
+dtb_identity = "facts/odin-fdt.dts"
 
 # Storage geometry measured on this unit, 2026-11-05. /sys/class/block/sda33 reports start 23740416
 # and size 471015384 in 512-byte sectors; the UFS LUN uses 4096-byte logical blocks, so both divide
