@@ -797,10 +797,30 @@ What the four rows fix:
 
 | Finding | Evidence | Consequence |
 | --- | --- | --- |
-| The temp-boot buffer is the boot partition's size, not larger | 202,461,184 bytes (= 192 MiB volume + the 1,108 KiB of shim and FD on top of it) is refused mid-`Booting`, while 85,020,672 of the same content transfers and is accepted, and 201,326,592 = exactly `boot_a` is the largest image this device has ever accepted here | `[payload] size_mib` dropped from 192 to 80: the volume has to leave room for the firmware inside the same limit the sibling records state as "shrink size_mib to the BOOT partition". The payload's own content is 51,937,280 bytes of kernel plus the ADT and config, so 80 MiB is not a guess about fit - `payload.build()` refuses a volume smaller than its files |
+| ~~The temp-boot staging buffer is the boot partition's size~~ **withdrawn the same day**: `fastboot getvar max-download-size` answers 805306368, so 768 MiB is downloadable and the 202 MB refusal was not a staging limit | the three runs above, plus `max-download-size: 805306368` read from this ABL | `[payload] size_mib = 80` stays, but for the reason that survives: a boot image has to fit the partition it can be flashed to, 85,020,672 bytes demonstrably loads on this unit and 202,461,184 does not, and the payload's content is 51,937,280 bytes of kernel plus the ADT and config - `payload.build()` refuses a volume smaller than its files, so the number is not a guess about fit |
 | The board is reached, and stops before it can be seen | all three of our images leave fastboot and come back inside ~20 s | recorded as a stop, not as a reason: this unit's debug console is `qcom,qup_uart@98c000` on internal pins, not USB, so nothing the firmware or XNU prints is reachable from the host. `panic_screen = true` was set for exactly that reason - `[payload] panic_screen` makes the payload step patch the panic screen into a copy of the kernel (`patch-xnu-entry-probe.py --panic-screen --no-reset`), so a kernel stop shows on the panel instead of silently resetting |
 | The read-only root route this file was built from is closed by the current ROM | the TWRP 3.7.0 image that yielded the GPT, the applied DT and `xbl_a` now fails authentication on this HyperOS/Android 17 build, reproducibly | it also blocks the one host-side artifact that could tell "UEFI ran and found no OS" from "the jump never reached SEC": `uefivarstore` (`sde60`) would carry DarwinBoot's boot entry for the `ODIN` volume if Mu's BDS had reached it. Reading it needs root, and root needs either this temp boot or a partition write |
 
+| The ROM lives in **slot b**, while every image in `facts/` is a `_a` dump | `fastboot getvar current-slot` reads `b` and `slot-count` reads `2` | `facts/boot_a.img` is not a restore image for the running system, so any recovery of the owner's ROM has to come from their own package rather than from this repository's dumps |
+| The normal boot path now fails the same way the root route does | after the three temp boots, `fastboot continue` answers `Resuming boot FAILED (remote: 'Failed to load image from partition: Load Error')`, `set_active b` is accepted and a following `fastboot reboot` lands back in fastboot within 15 s | this is the A/B logic refusing to load `boot_b`, the standard symptom of a slot whose boot was marked unbootable after failed attempts; the section below states what undoes it |
+
+### Device state at the end of this session
+
+No partition was written by anything run here. The commands that touched the unit are: `adb reboot bootloader`,
+three `fastboot boot` temp boots (1134592-byte FD-only, 202461184-byte and 85020672-byte payload images),
+`set_active b` - slot metadata only, and `b` already was the active slot - two `fastboot reboot` and one
+`fastboot continue`. The phone is in fastboot now and its own boot path will not load `boot_b`.
+
+| Option | What it does | What it needs |
+| --- | --- | --- |
+| Hold Power ~10-15 s to force a power-off, then power on normally | a cold start; ABL attempt counters usually reset here and the phone boots as it did | the physical button - nothing on USB performs it |
+| Flash the ROM package's own `boot` image to `boot_b` | restores the bytes that ROM expects and clears the unbootable flag recorded against that partition | a partition write, so the owner's go-ahead, and the image must come from their `odin-Android17-HyperOS4.0.5.0…zip` - **not** from `facts/boot_a.img`, which is the other slot and a different build |
+| Boot slot a instead, if it still holds a bootable system | `fastboot set_active a` then reboot; writes no content and is itself reversible | confirmation that slot a is a system the owner wants to boot |
+
+Until one of those lands, no further on-device observation is possible: `hardware_tested` stays `false` in
+`boot.json` and `payload.json`, no cause is claimed for the twenty-second stop, and the `uefivarstore`
+artifact that would separate "BDS ran and found no OS" from "never reached SEC" needs the root channel that
+is now refused too.
 `boot.json` and `payload.json` keep `hardware_tested = false` for these reasons. The unresolved question
 is *where* the chain stops, and no host-side observation answers it: the next run has to be watched at
 the panel, or made observable by flashing to `boot_a` with `facts/boot_a.img` (sha256 `e0c67f73…`) kept

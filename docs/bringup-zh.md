@@ -200,8 +200,8 @@ cd ../UniXNU
 # bootimg: …/odin/boot/boot.img（带 payload 85020672 字节；--ramdisk none 时 1134592 字节）+ boot.json
 ```
 
-一次性启动的镜像要留在 boot 分区大小以内：本机实测 202461184 字节在 `Booting` 中途被断
-（`usb_read failed`），85020672 字节正常收下，见过的最大值正好是 `boot_a` 的 201326592 字节。这就是
+启动镜像还得装得进要刷的分区：本机实测 85020672 字节被接受并 `Booting OKAY`，202461184 字节在
+`Booting` 中途断；`max-download-size` 是 805306368 字节，所以那不是下载缓冲的限制。这就是
 `[payload] size_mib` 从 192 降到 80 的原因——卷本身还得装下 51937280 字节的 `kernel.macho`，装不下时
 `payload.build()` 会直接拒绝。
 

@@ -120,13 +120,13 @@ windows = [
 
 [payload]
 volume = "ODIN"
-# Measured on this unit, 2026-11-06: `fastboot boot` of the 1134592-byte image (FD only, empty ramdisk)
-# answers Booting OKAY, while the same command with a 202461184-byte image (192 MiB volume + 1108 KiB of
-# FD and shim) dies mid-Booting with fastboot's "usb_read failed". 192 MiB is exactly boot_a, so the
-# staging buffer is the partition size and the volume has to leave room for the firmware on top of it -
-# the same rule the sibling records state as "shrink size_mib to the BOOT partition". 80 MiB holds this
-# board's payload (kernel.macho is 51937280 bytes) with room, and payload.build() refuses a volume
-# smaller than its content, so an oversized claim cannot slip through.
+# Measured on this unit, 2026-11-06, with three `fastboot boot` temp boots and nothing written to any
+# partition: 85020672 bytes sends and answers Booting OKAY, 202461184 bytes (a 192 MiB volume plus the
+# 1108 KiB of shim and firmware on top of it) dies mid-Booting, and `max-download-size` reads 805306368,
+# so the second number is not a download-buffer limit - the volume is too big for the partition it would
+# have to be flashed into, which is the same rule the sibling records state as "shrink size_mib to the
+# BOOT partition". 80 MiB holds this board's payload (kernel.macho is 51937280 bytes) with room, and
+# payload.build() refuses a volume smaller than its content, so an oversized claim cannot slip through.
 size_mib = 80
 loader = "firmware"
 title = "UniXNU"
