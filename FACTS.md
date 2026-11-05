@@ -599,6 +599,37 @@ DSC slice 1080x12, one slice per packet, profile 8, 60 Hz, 1100000000 bit-clock,
 other, a single-line copy in the ELF's data area, carries slice height 40, profile 4 and porches
 20/8, which no odin timing uses. The volume copy is the authority and is what the FDF points at.
 
+### Recovery kernel log and the vendor firmware blobs (2026-11-06, same unit)
+
+The same one-shot recovery boot yields a real kernel log (`facts/dmesg-recovery.txt`, 3391 lines),
+which the production shell never allows. Three open inputs closed with it:
+
+| Item | Evidence |
+| --- | --- |
+| Touch driver on this board | `[ FTS ] fts_probe: driver spi ver: 5.2.4.1`, `SPI interface...`, and an input device registered at `/devices/platform/soc/a8c000.spi/spi_master/spi2/spi2.0/input/input3` - the SE11 window, the SPI master index and a working frame path, observed rather than transcribed |
+| Touch firmware identity | `parse_dt:fw_name: st_fts_k8.ftb`, `limit_name: stm_fts_production_limits.csv`, `tp vendor: 56`, `tp color: 50`, `fod-lx:4180 fod ly:16810 fod size:2420/2410` |
+| Wi-Fi and Bluetooth SKU | this unit's applied device tree has `wlan: qcom,cnss-qca6490@b0000000` with `compatible = "qcom,cnss-qca6490"` and `bluetooth: bt_qca6490`, so the chip is QCA6490, not `wil6210`; `cnss_wlan_region` is reserved in the same tree |
+
+`st_fts_k8.ftb` was pulled read-only from the mounted vendor image: 124072 bytes, SHA-256
+`dedfe0fd65d0801d2d7a557f6d87d01fa1fe6d341494a565f28fa623d5144c79`, with
+`stm_fts_production_limits.csv` (25982 bytes) beside it. Both live in `facts/`, which is ignored.
+
+Parsed through `package/FtsProtocol.c`, the real header reads:
+
+| Field | Value | Check |
+| --- | --- | --- |
+| signature | `0xAA55AA55` | accepted |
+| format version | 1 | accepted |
+| target chip bytes | `0x36 0x40` | equals `FTS_DCHIP_ID_0/1`, so the chip ids this port took from `ftsHardware.h` describe this board's own image |
+| section sizes | code 120404, panel config 3600, CX 0, image config 0 | sum 124004 = file size - 64 header - 4 trailing CRC, so `fts_ftb_check`'s payload arithmetic matches the file |
+| page counts at 280 | bytes `44, 1, 2, 1` | CX base 46080 words (0xB400), config base 48128 words (0xBC00) |
+
+Those page counts exposed a defect of the same class as the ready-event one: the port read them as
+four 32-bit fields, so the code count came out as `0x0102012C` and the CX base landed hundreds of
+thousands of pages past the real one. `ftsFlash.c:512-516` indexes them as single bytes with
+`index++`, and the fallback to the fixed bases triggers when **any** of the four is zero, not when
+their sum is. Both rules are now implemented and pinned by the suite.
+
 ## Still required, and why nothing was invented for them
 
 

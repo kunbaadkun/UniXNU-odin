@@ -103,9 +103,12 @@ static void build_ftb(uint8_t chip_low, uint8_t chip_high, uint32_t sec0, uint32
     ftb[FTS_FW_OFF_SEC1_SIZE] = (uint8_t)sec1; ftb[FTS_FW_OFF_SEC1_SIZE + 1] = (uint8_t)(sec1 >> 8);
     ftb[FTS_FW_OFF_SEC2_SIZE] = (uint8_t)sec2; ftb[FTS_FW_OFF_SEC2_SIZE + 1] = (uint8_t)(sec2 >> 8);
     ftb[FTS_FW_OFF_SEC3_SIZE] = (uint8_t)sec3; ftb[FTS_FW_OFF_SEC3_SIZE + 1] = (uint8_t)(sec3 >> 8);
+    /* single bytes at consecutive offsets, as ftsFlash.c:512-516 indexes them; the fourth count
+     * is the image config pages, which the vendor leaves non-zero here and only tests for zero. */
     ftb[FTS_FW_OFF_PAGE_COUNTS] = (uint8_t)pages_code;
-    ftb[FTS_FW_OFF_PAGE_COUNTS + 4] = (uint8_t)pages_panel;
-    ftb[FTS_FW_OFF_PAGE_COUNTS + 8] = (uint8_t)pages_cx;
+    ftb[FTS_FW_OFF_PAGE_COUNTS + 1] = (uint8_t)pages_panel;
+    ftb[FTS_FW_OFF_PAGE_COUNTS + 2] = (uint8_t)pages_cx;
+    ftb[FTS_FW_OFF_PAGE_COUNTS + 3] = 1;
 }
 
 int main(void) {
@@ -265,6 +268,33 @@ int main(void) {
     check(fts_ftb_check(ftb, sizeof ftb, NULL) == FTS_ERR_NODEV, "wrong target chip refused");
     build_ftb(FTS_DCHIP_ID_0, FTS_DCHIP_ID_1, 9999, 0, 0, 0, 0, 0, 0);
     check(fts_ftb_check(ftb, sizeof ftb, NULL) == FTS_ERR_FORMAT, "oversized section refused");
+    build_ftb(FTS_DCHIP_ID_0, FTS_DCHIP_ID_1, 16, 8, 4, 0, 0, 0, 0);
+    build_ftb(FTS_DCHIP_ID_0, FTS_DCHIP_ID_1, 16, 8, 4, 0, 44, 1, 2);
+    {
+        /* The page counts this board's own st_fts_k8.ftb carries (facts/, not committed): code 44,
+         * panel 1, cx 2, image config 1. Parsed as 32-bit fields the same bytes read 0x0102012C and
+         * would aim the burn at a CX area 16 GiB into flash. */
+        uint32_t code_words, cx_start, config_start;
+        fts_ftb_area_words(ftb, &code_words, &cx_start, &config_start);
+        check(cx_start == 45u * (FTS_FLASH_PAGE_SIZE / 4u),
+              "the real board's CX area starts after 44 code and 1 panel page");
+        check(config_start == 47u * (FTS_FLASH_PAGE_SIZE / 4u),
+              "the real board's config area starts after cx page 2 as well");
+        {
+            uint32_t as_word = 0;
+            fts_ftb_field(ftb, FTS_FW_OFF_PAGE_COUNTS, &as_word);
+            const uint32_t wrong_base = as_word * (FTS_FLASH_PAGE_SIZE / 4u);
+            check(as_word == 0x0102012Cu && wrong_base != cx_start,
+                  "those four bytes read as one word land on a base hundreds of thousands of pages out");
+        }
+    }
+    build_ftb(FTS_DCHIP_ID_0, FTS_DCHIP_ID_1, 16, 8, 4, 0, 44, 1, 0);
+    {
+        uint32_t code_words, cx_start, config_start;
+        fts_ftb_area_words(ftb, &code_words, &cx_start, &config_start);
+        check(cx_start == FTS_FLASH_ADDR_CX && config_start == FTS_FLASH_ADDR_CONFIG,
+              "a zero among the four counts, not only a zero sum, selects the fixed bases");
+    }
     build_ftb(FTS_DCHIP_ID_0, FTS_DCHIP_ID_1, 16, 8, 4, 0, 0, 0, 0);
     {
         uint32_t code_words, cx_start, config_start;

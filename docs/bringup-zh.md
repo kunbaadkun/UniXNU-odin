@@ -60,6 +60,24 @@ lba_bytes = 4096
 UFS 逻辑块是 4096 字节（`queue/logical_block_size`），sysfs 的 start/size 是 512 字节单位。
 若 start 或 size 不是 8 的倍数，不要填入；先查块大小与分区表。
 
+## recovery 里还能取到的东西
+
+同一个一次性 recovery（root adb）比正式版 shell 能看到的更多，全部只读：
+
+```sh
+adb shell 'dmesg > /tmp/dmesg.txt'                      # 正式版会被 SELinux 拒绝
+adb shell 'mount -o ro /dev/block/mapper/vendor_a /mnt/vro'
+adb exec-out 'cat /mnt/vro/firmware/st_fts_k8.ftb' > facts/st_fts_k8.ftb
+adb umount /mnt/vro                                     # 卸载，不改分区
+```
+
+| 取到 | 内容 | 用途 |
+| --- | --- | --- |
+| `facts/dmesg-recovery.txt` | 3391 行；FTS 驱动 5.2.4.1 在 `a8c000.spi/spi2.0` 注册了 input3 | 触摸总线与 SE11 实测 |
+| 同上 | `fw_name: st_fts_k8.ftb`、`limit_name: stm_fts_production_limits.csv` | 刷写路径的文件名 |
+| `facts/st_fts_k8.ftb` | 124072 B，sha256 `dedfe0fd…` | 头部字段与 `FtsProtocol` 对齐 |
+| 应用后的设备树 | `qcom,cnss-qca6490@b0000000` + `bt_qca6490`，wlan-en gpio64 / bt-en gpio65 / sw-ctrl gpio153，RC0 | Wi-Fi 料号与引脚 |
+
 ## 根卷 UUID
 
 在 macOS 上，从所选 IPSW 里解出 OS 磁盘镜像并挂载：
@@ -208,5 +226,5 @@ python3.13 ../UniXNU/scripts/porting-record.py check --device .
 | 根卷 UUID | `board.toml [payload.adt]` | `./unixnu status --json` 的 ADT 里出现 `root-matching` |
 | DRAM | `dts/odin.dts` memory `reg` | `dtc -I fs` 后与设备树一致 |
 | UFS 型号 | `FACTS.md` | 与 `OdinUfsBoard.h` 的 2 lane / 0xE0 一致 |
-| Wi-Fi | `FACTS.md` | dmesg 出现 `qca6490`，不是 `wil6210` |
+| Wi-Fi | `FACTS.md` | 已定：本机设备树是 `qcom,cnss-qca6490`，无 `wil6210` |
 | 触摸方向 | `FACTS.md` | 实机点按四角与实际坐标比对 |

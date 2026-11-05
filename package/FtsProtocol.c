@@ -306,27 +306,34 @@ int fts_ftb_check(const uint8_t *image, size_t size, uint32_t *payload_size) {
 
 void fts_ftb_area_words(const uint8_t *image, uint32_t *code_words, uint32_t *cx_start_words,
                         uint32_t *config_start_words) {
-    uint32_t pages_code = 0, pages_panel = 0, pages_cx = 0;
+    uint32_t pages_code = 0, pages_panel = 0, pages_cx = 0, pages_config = 0;
 
-    /* [V] ftsFlash.c:512-546: the page counts at FLASH_ORG_INFO_INDEX 280 give the area
-     * starts in words, falling back to the fixed bases when they read as zero. */
+    /* [V] ftsFlash.c:512-546. The four page counts are single bytes read with index++ at
+     * FLASH_ORG_INFO_INDEX 280, not 32-bit fields: on this board's st_fts_k8.ftb the bytes are
+     * 44, 1, 2, 1 while the 32-bit word at 280 is 0x0102012C, which would put the CX area some
+     * sixteen gigabytes past the start of flash. The vendor rule falls back to the fixed bases
+     * when ANY of the four counts is zero, so all four participate in the test even though only
+     * the first three enter the arithmetic. */
     if (image != NULL) {
-        fts_ftb_field(image, FTS_FW_OFF_PAGE_COUNTS, &pages_code);
-        fts_ftb_field(image, FTS_FW_OFF_PAGE_COUNTS + 4, &pages_panel);
-        fts_ftb_field(image, FTS_FW_OFF_PAGE_COUNTS + 8, &pages_cx);
+        pages_code = image[FTS_FW_OFF_PAGE_COUNTS];
+        pages_panel = image[FTS_FW_OFF_PAGE_COUNTS + 1];
+        pages_cx = image[FTS_FW_OFF_PAGE_COUNTS + 2];
+        pages_config = image[FTS_FW_OFF_PAGE_COUNTS + 3];
     }
+    const int computed = pages_code != 0u && pages_panel != 0u && pages_cx != 0u &&
+                         pages_config != 0u;
+    const uint32_t words_per_page = FTS_FLASH_PAGE_SIZE / 4u;
+
     if (code_words != NULL) {
         *code_words = FTS_FLASH_ADDR_CODE;
     }
     if (cx_start_words != NULL) {
-        *cx_start_words = (pages_code + pages_panel) != 0u
-                        ? (pages_code + pages_panel) * (FTS_FLASH_PAGE_SIZE / 4u)
-                        : FTS_FLASH_ADDR_CX;
+        *cx_start_words = computed ? (pages_code + pages_panel) * words_per_page
+                                   : FTS_FLASH_ADDR_CX;
     }
     if (config_start_words != NULL) {
-        *config_start_words = (pages_code + pages_panel + pages_cx) != 0u
-                            ? (pages_code + pages_panel + pages_cx) * (FTS_FLASH_PAGE_SIZE / 4u)
-                            : FTS_FLASH_ADDR_CONFIG;
+        *config_start_words = computed ? (pages_code + pages_panel + pages_cx) * words_per_page
+                                       : FTS_FLASH_ADDR_CONFIG;
     }
 }
 

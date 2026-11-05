@@ -114,9 +114,8 @@ sh package/run-tests.sh
 | --- | --- | --- |
 | `DSDT.aml` | 本机固件根本不产 ACPI 表（无 `/sys/firmware/acpi/tables`，`xbl_a` 内零个 ACPI 签名） | 由本机 `facts/odin-fdt.dts` 依 `DSDT_Minimal.asl` 撰写 |
 | Mu-Silicium 检出树输入 | `[uefi_fd]` 基址/大小、BootShim、mkbootimg 属于固件树不是板级包 | 在 `uefi-odin` 外铺 Mu 树，补 `Resources/Configs/odin.toml` |
-| `.ftb` | 只存在供应商 `firmware` 分区 | 刷写路径运行时读取 |
+| `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
-| Wi-Fi 料号 | 需要 dmesg 实际绑定 | `facts/dmesg.txt` 中的 `qca6490` |
 | 零售固件 URL/哈希 | 官方发布页 | 写入 `board.toml [firmware.image]` |
 
 ## 构建与检查

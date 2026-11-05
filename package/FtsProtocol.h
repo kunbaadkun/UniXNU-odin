@@ -167,7 +167,7 @@
 #define FTS_FW_OFF_SEC2_SIZE    52     /* CX area */
 #define FTS_FW_OFF_SEC3_SIZE    56
 #define FTS_FW_OFF_HEADER_CRC   60
-#define FTS_FW_OFF_PAGE_COUNTS  280    /* four 4-byte counts: code, panel, cx, config */
+#define FTS_FW_OFF_PAGE_COUNTS  280    /* four single-byte page counts: code, panel, cx, config */
 #define FTS_FW_BYTES_ALIGN      4u     /* trailing content CRC */
 
 /* ---- transport contract ------------------------------------------------------ */
