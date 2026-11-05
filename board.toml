@@ -7,12 +7,16 @@
 #
 # First OS target is ipados-17.7.11-21H461: the only profile whose components declare support,
 # and the profile the existing SM8350 port (haydn) runs.
-# board.example stays true while REQUIRED_ inputs remain unmeasured.
+# example was true while any board input was still a placeholder. It is false now because none is:
+# the memory map comes from this unit's own xbl_a dump, the userdata geometry from /sys/class/block
+# plus `fastboot getvar`, the root volume UUID from the APFS volume of the selected IPSW, and the
+# DSDT from the applied device tree of unit 11b5d7c3 - all cited in FACTS.md. The platform seed is
+# not a board fact and is never stored here: it is a per-run --unique-chip-id input.
 
 schema_version = 2
 
 [board]
-example = true
+example = false
 name = "odin"
 soc = "SM8350"
 soc_source = "sm8350"
@@ -36,16 +40,17 @@ source = "device:dts/odin.dts"
 include_dirs = ["soc:dts"]
 
 [firmware]
-# The firmware step's five board scripts, in the order the porting guide lists them: fetch and verify
+# The firmware step's six board scripts, in the order the porting guide lists them: fetch and verify
 # the vendor archive, keep only the porting inputs, generate Binaries/odin from the UEFI volume inside
-# xbl_a, check the vendor inputs and the memory map, then re-verify the authored DSDT against this
-# unit's own device tree. --require there means a build machine without the review inputs fails.
+# xbl_a, check the vendor inputs and the memory map, re-verify the authored DSDT against this unit's
+# own device tree, then compile the boot image's device tree where [bootimg] dtb points. --require in
+# the DSDT step means a build machine without the review inputs fails.
 # docs/porting/packaging.md describes the first two; with [firmware.image] still unset they report the
 # local route instead of pretending an archive was verified: this unit's read-only dump in facts/
 # already matches every full-length digest in proprietary-files.txt, so both scripts skip and exit 0.
 # Pin the official archive in [firmware.image] and the same two commands download, MD5/SHA-256 verify,
 # extract and delete it, and the skip paths stop applying.
-preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require"]
+preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require", "scripts/build-odin-dtb.py"]
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
 fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
@@ -54,21 +59,44 @@ fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 # vendor modules come from scripts/import-odin-uefi.py instead of a submodule.
 submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
 # Inherited from the shared Mu tree, where the file lives (firmware.py applies it to the edk2 checkout
-# and reverts it after the build, preceded by git apply --check). Not exercised by an odin build yet.
-patches = ["Resources/MuPatches/Gic-Spurious.patch"]
+# and always reverts it, preceded by git apply --check). Measured 2026-11-06: Mu-Silicium f971025 ships
+# Resources/MuPatches/{Auth-Service,Boot-Manager,Timer,Usb-Bus}.patch and no Gic-Spurious.patch, and no
+# public copy of that file could be found, so the entry is commented out rather than pointing at a file
+# that does not exist - the build would stop on the apply --check. The behaviour it carries, per the
+# sibling SM8350 record, is masking a level interrupt that has no registered handler after it is
+# acknowledged, because such a source re-fires and starves the CPU. Re-add it under [firmware] patches
+# once odin has its own copy of the patch.
+patches = []
 packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}",
             "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium",
             "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Xiaomi", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
 
 [firmware.defines]
 DEVICE_MODEL = "odin"
+# Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc:13 puts -D ENABLE_SECUREBOOT=$(ENABLE_SECUREBOOT)
+# into every CLANGPDB compile, so the define has to be supplied. Measured on the first odin build:
+# left unset, make reads the resulting bare "ENABLE_SECUREBOOT=" as an assignment prefix for the
+# recipe line, hoists it off the command line and leaves the -D dangling - clang then fails with
+# "no such file or directory: 'ENABLE_SECUREBOOT='" on the first module. 0 is what upstream's own
+# build_active_devices.sh defaults to (TARGET_ENABLE_SECUREBOOT=0, -s raises it) and the shared
+# include has a !if (ENABLE_SECUREBOOT) == 0 branch, which is what a first boot on an unmodified
+# vendor XBL needs: nothing in this FD's key database would be enrolled yet.
+ENABLE_SECUREBOOT = 0
 
 # [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
+# docs/porting/packaging.md: the boot image's device tree is relative to the build tree and a
+# firmware preflight script builds it, so scripts/build-odin-dtb.py compiles device:dts/odin.dts
+# with the SoC feed's dts directory and writes exactly this path. bootimg.build() appends the blob
+# after gzip(shim + firmware volume) and loads it at base + tags_offset, and it refuses anything
+# whose first four bytes are not the FDT magic.
 # This unit's own boot_a carries header_version 3 (the u32 at offset 40 of facts/boot_a.img,
 # sha256 e0c67f73...). Its kernel_addr, tags_addr and page_size words are zero or junk, which is
 # what header v3 does: the kernel, cmdline and page size live in vendor_boot, and the boot image
 # only carries the shim, the firmware volume and the DTB. So the base and offsets below come from
 # this port's own firmware layout, not from the stock header.
+
+[bootimg]
+dtb = "build/odin/odin.dtb"
 
 # Storage geometry measured on this unit, 2026-11-05. /sys/class/block/sda33 reports start 23740416
 # and size 471015384 in 512-byte sectors; the UFS LUN uses 4096-byte logical blocks, so both divide

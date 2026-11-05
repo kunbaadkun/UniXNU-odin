@@ -1,9 +1,12 @@
 """The porting inputs this unit's own dump already provides, shared by the firmware scripts."""
 import hashlib
+import os
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 
 
 def sha256_of(path):

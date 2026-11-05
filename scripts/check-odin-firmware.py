@@ -19,7 +19,9 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 # This unit's applied device tree: memory@80000000 reg = <0x0 0x80000000 0x0 0x39700000
 # 0x0 0xc0000000 0x1 0xc0000000>, so DDR is 0x80000000..0xB9700000 and 0xC0000000..0x280000000
 # with a hole in between (FACTS.md, measured 2026-11-05).

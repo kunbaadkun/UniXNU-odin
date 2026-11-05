@@ -163,15 +163,17 @@ export PATH="$TMPDIR/pybin:$PATH"
 
 ## 固件预检
 
-`board.toml [firmware] preflight` 按文档顺序列四条（下载 → 解包 → 生成 → 检查），构建固件前由
-`unixnu` 依次执行，也可手动跑同一串：
+`board.toml [firmware] preflight` 按文档顺序列六条（下载 → 解包 → 生成 → 检查 → DSDT 复核 → 启动镜像设备树），
+构建固件前由 `unixnu` 依次执行。脚本的工作目录是构建树，板级仓库由 `UNIXNU_DEVICE` 给出，手动跑同一串时
+两个变量都要带上：
 
 ```sh
 UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/download-odin-firmware.py && \
-UNIXNU_UEFI=../uefi-odin python3 scripts/extract-odin-firmware.py --delete-archive && \
-UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py && \
-UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-firmware.py && \
-UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-dsdt.py --require
+UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/extract-odin-firmware.py --delete-archive && \
+UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/import-odin-uefi.py && \
+UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/check-odin-firmware.py && \
+UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/check-odin-dsdt.py --require && \
+UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/build-odin-dtb.py
 ```
 
 | 脚本 | 钉住 `[firmware.image]` 时 | 现在（未钉住） |
@@ -181,25 +183,36 @@ UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-dsdt.py --require
 | `import-odin-uefi.py` | 从归档里的 `xbl.elf` 取卷 | 从 `facts/xbl_a.img` 取卷，94 模块 + 51 raw 文件 |
 | `check-odin-firmware.py` | 校验 vendor 输入、`odin.toml` 与内存图一致、`DXE.inc`/`APRIORI.inc` 全部可解析、拒收该放别处的 raw 配置 | `check-odin-firmware: all checks passed` |
 | `check-odin-dsdt.py --require` | 重编译 `DSDT.asl`、比对入库的 `DSDT.aml`、把每个寄存器窗口和中断对着 `facts/odin-fdt.dts` 校一遍，再做 decompile/recompile round trip | `16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified` |
+| `build-odin-dtb.py` | 与钉住无关：按 `[bootimg] dtb` 把 `device:dts/odin.dts` 连 SoC feed 的 `dts/` 一起编成 DTB，写进构建树，任何 dtc warning 都算失败 | `build-odin-dtb: …/build/odin/odin.dtb (6955 bytes)` |
 
 已完成解包的机器上前两条自己跳过：`porting-inputs.json` 记着归档已删除、来源 URL 与钉住的
 SHA-256 一致。缺输入时它们报错退出，不会假装校验过归档。
 
-已提交的板子 `example = true`，直接跑会被正确拒绝：
+## 固件与启动镜像
+
+```sh
+cd ../UniXNU
+./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8
+# firmware: …/Mu-Silicium/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd（2097152 字节，与 [uefi_fd] size 相等）
+
+./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium \
+  --dtb out/odin/ipados-17.7.11-21H461/odin/tree/build/odin/odin.dtb
+# bootimg: …/odin/boot/boot.img（1134592 字节）+ boot.json
+```
+
+`--uefi` 指向铺了 odin 差异的 Mu-Silicium 检出：`Platforms/Xiaomi/odinPkg`、`Resources/Configs/odin.toml`、
+`BootShim/BootShim.S`、`Resources/Scripts/mkbootimg.py`，再
+`cp -R ../uefi-odin/ACPI/Platforms/Xiaomi/odin Silicium-ACPI/Platforms/Xiaomi/`（`odin.dsc:95` 的
+`odin/AcpiTables.inf` 从这里解析）。四个子模块与 `Mu_Basecore` 用 SSH 补齐，Mu 的 pip 依赖装在用户站点，
+原因都记在 [../FACTS.md](../FACTS.md)。`bootimg` 单独跑不会自动读 `[bootimg] dtb`（只有 `release` 会解析），
+所以要显式 `--dtb`。
+
+`example` 锁已在 2026-11-06 解除（内存图、userdata 几何、根卷 UUID 与 DSDT 全部取自本机 11b5d7c3），
+不需要再拿临时副本抬标志：
 
 ```sh
 scripts/package.sh --check --os 17
-# unixnu: ... is an EXAMPLE device repository (example = true in board.toml)
-```
-
-结构预检要在临时副本里抬掉该标志，不要改工作区：
-
-```sh
-cp -R . ../UniXNU-odin-probe
-sed -i '' 's/^example = true/example = false/' ../UniXNU-odin-probe/board.toml
-(cd ../UniXNU-odin-probe && scripts/package.sh --check --os ipados-17.7.11-21H461)
-# 期望：check done: 60 patches, configuration odin_defconfig, OS ipados-17.7.11-21H461
-rm -rf ../UniXNU-odin-probe
+# 走得到 payload/userdata；每次构建仍要传 --unique-chip-id
 ```
 
 ## 主机测试与记录

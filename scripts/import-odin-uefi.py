@@ -24,7 +24,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 UEFI_URL = 'https://github.com/LongSoft/UEFITool/releases/download/A76/UEFIExtract_NE_A76_universal_mac.zip'
 UEFI_SHA256 = 'f3c5ca9402df3c14b28242dcd04b527791a12c1c0bf3c1cbbb3d1a0445168ec5'
 TYPES = {'DXE driver': 'DXE_DRIVER', 'UEFI application': 'UEFI_APPLICATION', 'Application': 'UEFI_APPLICATION',
@@ -205,7 +207,7 @@ def main():
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'import: {len(modules)} AArch64 modules; {len(raw_files)} raw files')
 
-    uefi = Path(os.environ.get('UNIXNU_UEFI') or ROOT / 'uefi-odin')
+    uefi = Path(os.environ.get('UNIXNU_UEFI') or ROOT.parent / 'uefi-odin')
     link = uefi / 'Binaries/odin'
     if link.is_dir() and (link / 'manifest.json').is_file() and (link / 'manifest.json').read_bytes() == (output / 'manifest.json').read_bytes():
         print(f'Binaries/odin already matches {output}')

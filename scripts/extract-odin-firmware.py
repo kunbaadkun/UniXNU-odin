@@ -13,7 +13,9 @@ import tomllib
 
 from odin_firmware_inputs import local_dump_complete
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 directory = ROOT / '.cache/firmware/odin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--delete-archive', action='store_true')

@@ -671,7 +671,9 @@ length `[uefi_fd] size` demands, since `bootimg build` refuses any other.
 `board.toml [firmware]` now declares the checkout: four submodules (`Common/Mu`,
 `Common/Mu_OEM_Sample`, `Silicium-ACPI`, the pinned openssl tree - not `Binaries`, because odin is
 absent from `Project-Silicium/Device-Binaries` and its modules come from the importer), the inherited
-`Resources/MuPatches/Gic-Spurious.patch`, and twelve `PACKAGES_PATH` entries.
+`Resources/MuPatches/Gic-Spurious.patch`, and twelve `PACKAGES_PATH` entries. Two later corrections,
+both in "The first EDK II build" below: the preflight is six entries now, and that patch is not in the
+checkout, so `[firmware] patches` is empty.
 
 One host constraint the build inherits: every one of these scripts, and UniXNU's own TOML loader,
 needs `python3` ≥ 3.11 for `tomllib`. This Mac resolves plain `python3` to Apple's 3.9 build, so the
@@ -715,6 +717,69 @@ of that question are now measured against `Project-Silicium/Mu-Silicium` as it s
 | `BootShim/BootShim.S` | sha256 `0f412999b77f8daa884d0a26b3875306b1387c9e40cd599caadb060c252075a4` | `e3c053fe31bda28780c048b7144cdd407576234bd344bcc2f405f6a985aeb552` (from `UniXNU/uefi-sheng@66421cb7…`), **different** | the fork's shim is the stricter one: it walks the FD range with `dc cvac`, then `ic iallu` with `dsb sy`/`isb` before `br x5`, and it reports the ARM64 header's Image Size as `FD_SIZE + (_Payload - _Head)` rather than `FD_SIZE` alone. Odin keeps the fork's copy, because that is the shim a SM8xxx board actually boots with, so a real checkout must be overwritten with it, not taken as-is |
 | `Resources/Scripts/mkbootimg.py` | sha256 `55037fd1a6d6cd861add76c2083d5d4321373bf714acae3f6a40deb004c27d47` | the same value, **identical bytes** | the vendored copy is a no-op against upstream, which is the cheapest confirmation that the packer this board's `[boot_image]` keys are written for is the packer the checkout ships |
 | `Resources/Configs/odin.toml` | upstream has no `odin.toml`; its `venus.toml` reads `base = 0x9FD00000`, `size = 0x200000`, `kernel_compression = "gzip"`, `append_dtb = true`, `header_version = 1` | odin's own file, derived from this board's `MemoryMapLib` rows (`FD Reserved 0x9FC00000/0x100000`, `UEFI FD 0x9FD00000/0x200000`) | the values agree with the sibling SM8350 board's, and that is a cross-check rather than a copy: they were taken from odin's own map first. It also corrects the earlier note in this file that said venus's config "is the shape only, not its values" |
+
+## The eight cores, read from this unit (2026-11-06)
+
+`facts/odin-fdt.dts` names every core `qcom,kryo`, which says nothing about the cores themselves, and
+the SoC feed's `sm8350.dtsi` had filled that gap with a guess: seven `arm,cortex-a78` plus one
+`arm,cortex-x1`, with no capacity or frequency-domain information. The applied tree carries both
+fields, so the split is measurable rather than inferable:
+
+| Affinity | `capacity-dmips-mhz` | `qcom,freq-domain` | `dynamic-power-coefficient` | Cluster |
+| --- | --- | --- | --- | --- |
+| `0x0`, `0x100`, `0x200`, `0x300` | `0x400` | `<0x03 0x00 0x04>` | `0x64` | 4x Cortex-A55 (silver) |
+| `0x400`, `0x500`, `0x600` | `0x79a` | `<0x03 0x01 0x04>` | `0x1f3` | 3x Cortex-A78 (gold) |
+| `0x700` | `0x800` | `<0x03 0x02 0x04>` | `0x2f8` | 1x Cortex-X1 (prime) |
+
+That is the documented SM8350 layout, and it is the layout the eight `cpu@` unit addresses in the feed
+already used, so `dts/sm8350.dtsi` now states the three compatibles and repeats the capacities and
+domains the tree gives. Two consequences worth recording: the previous version claimed four more A78s
+than the silicon has, and a kernel that sees eight identical cores has nothing with which to keep a
+thread off the prime - `capacity-dmips-mhz` is the only per-core number the tree offers. Pin:
+`UniXNU-sm8350-common@7fffe977373f39ed0d06e9fd4fbf56688704c7e1` (tag `v0.3.1`), recorded in
+`feeds.toml` and rewritten by `unixnu fetch` into `unixnu.lock`.
+
+## The first EDK II build of odin's firmware volume, and the boot image (2026-11-06)
+
+Command, against a real checkout rather than the board-only overlay:
+
+```sh
+cd UniXNU && ./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8
+cd UniXNU && ./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium \
+  --dtb out/odin/ipados-17.7.11-21H461/odin/tree/build/odin/odin.dtb
+```
+
+| Output | Value |
+| --- | --- |
+| `Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd` | 2,097,152 bytes = `0x200000`, exactly `[uefi_fd] size`, sha256 `4562fe592a4a841cba3d30d4bb73f7896241a41bad1248a6e3631d93a289bb46` |
+| modules | 165 `Building ...` lines, `FVMAIN.Fv` 0x897000 packed as LZMA `FVMAIN_COMPACT.Fv` inside the FD |
+| the authored table | `DSDT.aml`'s 1189 bytes occur verbatim in `FVMAIN.Fv` at offset 6918624, so `RuleOverride = ACPITABLE odin/AcpiTables.inf` really consumed this board's table; they do not occur in the FD itself because that FV is compressed |
+| `boot/boot.img` | 1,134,592 bytes, sha256 `d845308eb99cc5af11a8247f8cee39c787daa1220251b943be71d7432cef356e` |
+| `boot/boot.json` | header v1, `kernel_address 0x8000`, `tags_address 0x1e00000`, shim 192 bytes, `dtb_sha256 87cb01d8…`, empty ramdisk, `hardware_tested = false` |
+| DTB | 6,955 bytes, compiled by the new sixth preflight entry `scripts/build-odin-dtb.py`, 0 dtc warnings |
+
+Four things the build corrected, none of them visible from the board repository alone:
+
+| Finding | Evidence | Fix |
+| --- | --- | --- |
+| The preflight scripts resolved the board root from `__file__`, which is the *device* repository only when run in place. The build driver copies `scripts/` into the build tree and runs them there, so the first real run died on `proprietary-files.txt: No such file or directory` inside `tree/` | traceback in `logs/firmware-preflight.log` | every script now takes its root from `$UNIXNU_DEVICE`, falling back to `parents[1]`; `import-odin-uefi.py`'s `../uefi-odin` default moved from `ROOT` to `ROOT.parent` to match |
+| `Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc:13` puts `-D ENABLE_SECUREBOOT=$(ENABLE_SECUREBOOT)` into every CLANGPDB compile. Left undefined, the expansion is the bare word `ENABLE_SECUREBOOT=`, which GNU make reads as an assignment prefix and hoists off the recipe line - leaving `-D -D` and clang's `no such file or directory: 'ENABLE_SECUREBOOT='` on the first module | `cc_resp.txt` of `SiliciumPkg/Library/MemoryInitPeiLib` shows `-D CLANG -D -D __DEPRECATED_AARCH64_4K_RUNTIME_GRANULARITY`; the working modules show `-D ENABLE_SECUREBOOT=0` | `[firmware.defines] ENABLE_SECUREBOOT = 0`, which is upstream's own default in `build_active_devices.sh` and the value the shared include's `!if (ENABLE_SECUREBOOT) == 0` branch expects on an unmodified vendor XBL |
+| `[bootimg] dtb` had no producer, although `docs/porting/packaging.md` says a firmware preflight script builds it | `bootimg: device tree (--dtb) not found: None` | `scripts/build-odin-dtb.py` added as the sixth preflight entry; it finds the SoC feed by matching `feeds.toml`'s pin against `git rev-parse HEAD` in `../UniXNU/out/feeds/UniXNU-sm8350-common-*` or the sibling clone, compiles `device:dts/odin.dts` with `[device_tree] include_dirs`, and refuses any dtc warning |
+| `board.toml` inherited `Resources/MuPatches/Gic-Spurious.patch` from the sibling records, but that file is not in the Mu tree | `ls Resources/MuPatches/` gives Auth-Service, Boot-Manager, Timer, Usb-Bus only; `find` over the checkout and a public search turn up no `Gic-Spurious.patch` | `[firmware] patches = []` with the reason recorded, so the build is not gated on a file that does not exist; the behaviour it carries (masking an acknowledged level interrupt with no handler, which otherwise re-fires and starves the CPU) is listed as a gap |
+
+`[board] example` is now `false`. It was a placeholder lock, and every input it was holding is
+measured: the memory map from this unit's `xbl_a`, the userdata geometry from `/sys/class/block/sda33`
+and `fastboot getvar`, the root volume UUID from the APFS volume of the selected IPSW, and the DSDT
+from the applied tree of unit 11b5d7c3. The platform seed stays out of the repository: it is a
+`--unique-chip-id` argument per run.
+
+Host prerequisites the build added to this machine, because the Mu checkout does not work without them:
+
+| Need | What worked here |
+| --- | --- |
+| EDK II Python tooling (`pip-requirements.txt`) | `pip3.13 install --user --break-system-packages -r Mu-Silicium/pip-requirements.txt`. `python3 -m venv` fails at `ensurepip` on this Homebrew interpreter, so the user site is the only route tried that completes |
+| The four `[firmware] submodules` | shallow clones over SSH: `mu_plus` and `mu_oem_sample` at the pins in the index, `Silicium-ACPI` at `f50bc115…`, openssl at the pinned `67b5686b…`, and `Mu_Basecore` at `64f4789…` fetched into its existing git dir. HTTPS clones time out on this network, so `unixnu fetch` and `git submodule update` both need `url.git@github.com:.insteadOf https://github.com/` |
+| The ACPI overlay | `cp -R uefi-odin/ACPI/Platforms/Xiaomi/odin Silicium-ACPI/Platforms/Xiaomi/`, which is what `odin.dsc:95`'s `odin/AcpiTables.inf` resolves through `{uefi}/Silicium-ACPI/Platforms/Xiaomi`; `check-odin-dsdt.py` now prefers the installed copy over the authored one so a stale overlay is caught |
 
 ## Still required, and why nothing was invented for them
 

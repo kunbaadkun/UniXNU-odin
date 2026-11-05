@@ -9,15 +9,34 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--uefi', type=Path, help='firmware checkout; defaults to UNIXNU_UEFI or ../uefi-odin')
 parser.add_argument('--require', action='store_true',
                     help='treat an absent review input as a failure; the firmware preflight uses this')
 args = parser.parse_args()
 uefi = args.uefi or Path(os.environ.get('UNIXNU_UEFI') or ROOT.parent / 'uefi-odin')
-source = uefi / 'ACPI/Platforms/Xiaomi/odin/DSDT.asl'
-committed = uefi / 'ACPI/Platforms/Xiaomi/odin/DSDT.aml'
+
+
+def acpi_dir():
+    """odin's authored table, preferring the copy installed into the firmware checkout.
+
+    uefi-odin/ACPI is where the table is written; the build consumes it from the Silicium-ACPI
+    submodule (ACPI/README.md: cp -R into Silicium-ACPI/Platforms/Xiaomi), so checking the
+    installed copy first catches a stale overlay.
+    """
+    for candidate in (uefi / 'Silicium-ACPI/Platforms/Xiaomi/odin', uefi / 'ACPI/Platforms/Xiaomi/odin',
+                      ROOT.parent / 'uefi-odin/ACPI/Platforms/Xiaomi/odin'):
+        if (candidate / 'DSDT.asl').is_file():
+            return candidate
+    return uefi / 'ACPI/Platforms/Xiaomi/odin'
+
+
+table_dir = acpi_dir()
+source = table_dir / 'DSDT.asl'
+committed = table_dir / 'DSDT.aml'
 tree_path = ROOT / 'facts/odin-fdt.dts'
 failures = []
 

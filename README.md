@@ -14,13 +14,13 @@
 | # | 阶段 | 产物 | 状态 | 位置 |
 | --- | --- | --- | --- | --- |
 | 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 已齐（2026-11-05 实测） | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
-| 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
-| 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
+| 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@7fffe97` | 完成（v0.3.1：八核按本机 DT 分成 4×A55 / 3×A78 / 1×X1） | [feeds.toml](feeds.toml) |
+| 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` | 板级输入齐全（`Binaries/odin` 94 模块、`odin.toml`、BootShim、mkbootimg、`DSDT.aml` 撰写并逐描述符核对），预检五条全绿；未编译：只差把 Mu 树铺在 `odinPkg` 外围 | [uefi-odin](https://github.com/qine233/uefi-odin) |
-| 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
-| 6 | 根文件系统 | `userdata-root.img` | 未构建：等内核与固件产物 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `fastboot boot boot.img` | 未开始 | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
+| 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 1,134,592 B（header v1，shim 192 B，空 ramdisk） | 已打包并逐段回读校验；未上机 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
@@ -41,10 +41,10 @@
 | GPU PM4 构造 | `OdinGpuPm4.c` | 通过 | 未验证 | 真实 ringbuffer 提交 |
 | GPU 电源与时钟 | `OdinGpuPowerBoard.c` | 通过 | 未验证 | GDSC 切换后实测读数 |
 | GPU GMU 启动 | 未开始 | — | — | 任务 13：`a6xx_gmu.c` 序列 |
-| 固件 ACPI | `uefi-odin/ACPI` | 清单完成 | — | `odin/DSDT.aml` 只能从本机取 |
+| 固件 ACPI | `uefi-odin/ACPI` | 已编入 FD | 未验证 | 表本体已在 `FVMAIN.Fv` 中逐字节命中；`_STA`/中断实机待测 |
 | 网络 | 未开始 | — | — | QCA6490 走 PCIe0；组件不存在 |
 | 音频 | 未开始 | — | — | 不在首启里程碑 |
-| CPU / SMP | 8 核补丁 | 干跑通过 | 未验证 | 实机接入次核 |
+| CPU / SMP | 8 核补丁 + 本机簇身份与容量 | 干跑通过 | 未验证 | 实机接入次核 |
 
 ## 设备实测
 
@@ -61,6 +61,7 @@
 | xbl_a | 8 MiB，sha256 `14ef0bd6…`，内含 2564096 B 的 EDK II 卷（偏移 0x93000） | `Binaries/odin` 来源 |
 | boot 头 | `header_version = 3`（偏移 40 的 u32），kernel/tags/page 字段在 v3 移到 vendor_boot | `board.toml [bootimg]` |
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
+| CPU 簇 | 4×Cortex-A55 `0x400`/域 0、3×Cortex-A78 `0x79a`/域 1、1×Cortex-X1 `0x800`/域 2 | `sm8350.dtsi` 核身份与 `capacity-dmips-mhz` |
 | 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
 ## 主机测试
@@ -89,7 +90,7 @@ sh package/run-tests.sh
 
 | 闸门 | 当前值 | 解除条件 | 位置 |
 | --- | --- | --- | --- |
-| `example` | `true` | 实机首启有设备证据 | `board.toml [board]` |
+| `example` | `false`（2026-11-06 解除：内存图、userdata 几何、根卷 UUID、DSDT 都取自本机 11b5d7c3，已无占位值） | 若再引入未实测输入，重新置 `true` | `board.toml [board]` |
 | `unique_chip_id` | `required` | 每次构建用 `--unique-chip-id` 传入，不入库 | `board.toml [payload.adt]` |
 | `root_match_volume_uuid` | 已设（04769D26…） | 已满足：IPSW 的 System 卷 | `board.toml [payload.adt]` |
 | `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
@@ -112,7 +113,8 @@ sh package/run-tests.sh
 
 | 缺口 | 只来自设备的原因 | 获取方式 |
 | --- | --- | --- |
-| Mu-Silicium 树本体 | 板级仓库只放 odin 的差异：`odin.toml`、BootShim、mkbootimg、`DSDT.asl/.aml`、子模块与 package 路径都已补齐 | 把 Mu 检出铺在 `uefi-odin/Platforms/Xiaomi/odinPkg` 外围，再 `--uefi ../uefi-odin` 构建 |
+| `Gic-Spurious.patch` | 兄弟板把它放在自己的固件仓库 `Resources/MuPatches/`，Mu-Silicium 只带 Auth-Service/Boot-Manager/Timer/Usb-Bus 四个；公开仓库里也没搜到同名文件 | odin 有自己的副本后再填 `[firmware] patches`；现在置空，构建不再被不存在的文件卡住 |
+| 根文件系统与 `userdata` 写入 | 要 `--unique-chip-id`（平台种子，不入库），且 `[userdata]` 是绝对 LBA，写下去就改掉本机分区 | 见 [docs/bringup-zh.md](docs/bringup-zh.md) 的写入与回滚一节，先确认备份 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
@@ -124,15 +126,21 @@ sh package/run-tests.sh
 | 主机测试 | `sh package/run-tests.sh` | 13 行 `all checks passed` |
 | CI 主机测试 | `.github/workflows/host-tests.yml` | 每次 push 重跑同一套件 |
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
-| 结构预检 | 临时副本中 `example=false` 后 `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches` |
+| 结构预检 | `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches`（`example` 已解除，不再需要临时副本抬标志） |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
 | UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
-| 板级预检（`[firmware] preflight` 五条） | `UNIXNU_UEFI=../uefi-odin python3 scripts/download-odin-firmware.py && python3 scripts/extract-odin-firmware.py --delete-archive && python3 scripts/import-odin-uefi.py && python3 scripts/check-odin-firmware.py && python3 scripts/check-odin-dsdt.py --require` | 五条都退出 0，末行 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`；未钉住归档时前两条如实报告走本机 dump |
+| 板级预检（`[firmware] preflight` 六条） | `UNIXNU_UEFI=../uefi-odin python3 scripts/download-odin-firmware.py && python3 scripts/extract-odin-firmware.py --delete-archive && python3 scripts/import-odin-uefi.py && python3 scripts/check-odin-firmware.py && python3 scripts/check-odin-dsdt.py --require && python3 scripts/build-odin-dtb.py` | 六条都退出 0，第四条打印 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`，末条打印 `build-odin-dtb: …/build/odin/odin.dtb (6955 bytes)`；未钉住归档时前两条如实报告走本机 dump |
+| 固件构建 | `./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8` | `firmware: …/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`，2,097,152 B；`FVMAIN.Fv` 内可逐字节命中 `DSDT.aml` |
+| 启动镜像 | `./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium --dtb <tree>/build/odin/odin.dtb` | `boot.img` 1,134,592 B + `boot.json`，`verify()` 逐段回读一致 |
 | DSDT 复核（单独跑） | `python3 scripts/check-odin-dsdt.py` | 无 acpica 或无 `facts/` 时打印 `skipped` 并退出 0；有则重编译、对照设备树、验证 round trip |
-| 完整打包 | `scripts/package.sh --os 17 --uefi ../uefi-odin` | 被 `example = true` 拒绝，直到首启有证据 |
+| 完整打包 | `scripts/package.sh --os 17 --uefi ../Mu-Silicium` | `example` 已解除，能走到 payload/userdata 步骤；仍缺 `--unique-chip-id` |
 
 主机 `python3` 为 3.9 时没有 `tomllib`，用 `/opt/homebrew/bin/python3.13` 或按
-[docs/bringup-zh.md](docs/bringup-zh.md) 建立 PATH 替身。
+[docs/bringup-zh.md](docs/bringup-zh.md) 建立 PATH 替身。EDK II 的构建器还要
+`pip3.13 install --user --break-system-packages -r ../Mu-Silicium/pip-requirements.txt`：这台 Mac 上
+`python3 -m venv` 的 `ensurepip` 会失败，用户站点安装是唯一走得通的一条。GitHub 的 HTTPS 克隆在本机超时，
+克隆与 `unixnu fetch` 都走 SSH（`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.git@github.com:.insteadOf
+GIT_CONFIG_VALUE_0=https://github.com/`）。
 
 ## 范围外（首启里程碑）
 

@@ -14,7 +14,9 @@ import urllib.request
 
 from odin_firmware_inputs import local_dump_complete, pinned_inputs
 
-ROOT = Path(__file__).resolve().parents[1]
+# The device repository, not the script's own directory: the build driver copies scripts/ into the
+# build tree and runs them there, so the board's facts/, dts/ and proprietary-files.txt come from here.
+ROOT = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
 directory = ROOT / '.cache/firmware/odin'
 BOARD = Path(os.environ.get('UNIXNU_DEVICE') or ROOT) / 'board.toml'
 image = tomllib.load(open(BOARD, 'rb'))['firmware'].get('image', {})
