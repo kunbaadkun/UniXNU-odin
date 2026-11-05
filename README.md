@@ -111,6 +111,7 @@ sh package/run-tests.sh
 | 目的 | 命令 | 期望 |
 | --- | --- | --- |
 | 主机测试 | `sh package/run-tests.sh` | 13 行 `all checks passed` |
+| CI 主机测试 | `.github/workflows/host-tests.yml` | 每次 push 重跑同一套件 |
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
 | 结构预检 | 临时副本中 `example=false` 后 `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches` |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |

@@ -1,0 +1,21 @@
+name: host tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  suites:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          path: UniXNU
+      - name: suites
+        working-directory: device
+        run: sh package/run-tests.sh
