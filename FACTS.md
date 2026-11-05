@@ -630,6 +630,53 @@ thousands of pages past the real one. `ftsFlash.c:512-516` indexes them as singl
 `index++`, and the fallback to the fixed bases triggers when **any** of the four is zero, not when
 their sum is. Both rules are now implemented and pinned by the suite.
 
+## Firmware preflight and the Mu checkout inputs (2026-11-06)
+
+`docs/porting/packaging.md` describes the firmware step as download → extract → generate → check, and
+`docs/porting/uefi-firmware.md` shows the Mu-Silicium layout the build reads. Both are now satisfied
+for odin. The chain runs on this host without an archive and each entry exits 0:
+
+| Preflight entry | What it did here |
+| --- | --- |
+| `scripts/download-odin-firmware.py` | `board.toml [firmware.image] is unset; this unit's facts/ dump already matches proprietary-files.txt (2 pinned input(s)), so the archive is not needed` |
+| `scripts/extract-odin-firmware.py --delete-archive` | `board.toml [firmware.image] is unset and facts/ already matches proprietary-files.txt: nothing to extract from an archive` |
+| `scripts/import-odin-uefi.py` | re-sliced the volume at 0x93000 from `facts/xbl_a.img`: 94 AArch64 modules, 51 raw files, `Binaries/odin already matches` |
+| `scripts/check-odin-firmware.py` | re-hashed `Binaries/odin` against `manifest.json`, resolved every `DXE.inc`/`APRIORI.inc` INF, compared `Resources/Configs/odin.toml` with the board's own `MemoryMapLib` rows: `all checks passed` |
+
+The two archive scripts are the sheng mechanism (`concurrent.futures` over 8 MiB ranges, an ETag
+pin, a per-range SHA-256 in `*.tgz.ranges.json`, MD5 then SHA-256 over the whole body, then a
+streaming tar that keeps only `xbl*/uefi*/abl/aop*/devcfg/hyp/tz/dtbo/boot/vendor_boot/init_boot`
+plus the small flash scripts and `md5sum.xml`/`partition.xml`/`android-info.txt`, deletes the archive
+and records `porting-inputs.json`). Two differences are odin's own:
+
+| Rule | Reason |
+| --- | --- |
+| MD5 is the mandatory check, SHA-256 optional | Xiaomi publishes one MD5 per MIX 4 fastboot package and no SHA-256; when only the MD5 is pinned the script prints the measured SHA-256 to record before the extraction deletes the archive |
+| unset `[firmware.image]` skips if `facts/` already matches, otherwise refuses | the alternative is a guessed URL, and the Mi MIX 4 line is China-only (`CNXM`), so no archive was confirmed from the CDN for the revision this unit runs (newest stable for the line: `OS1.0.8.0.UKMCNXM`, Android 14) |
+
+`scripts/odin_firmware_inputs.py` holds that second rule in one place; it was probed with synthetic
+boards so the skip is only claimed when every required full-length digest matches (missing file,
+wrong digest and optional-only pins each report False).
+
+| File added to `uefi-odin` | Provenance | SHA-256 | Read by |
+| --- | --- | --- | --- |
+| `BootShim/BootShim.S` | vendored byte-for-byte from `UniXNU/uefi-sheng@66421cb7bb5694843aec8de1ca3d1de4c20cca38` | `e3c053fe31bda28780c048b7144cdd407576234bd344bcc2f405f6a985aeb552` | `scripts/unixnu/bootimg.py` compiles it and asserts `_Payload` is the last shim byte |
+| `Resources/Scripts/mkbootimg.py` | same, byte-for-byte | `55037fd1a6d6cd861add76c2083d5d4321373bf714acae3f6a40deb004c27d47` | `cli.need_uefi` uses its presence to decide whether a directory is a Mu-Silicium checkout |
+| `Resources/Configs/odin.toml` | authored here from the board's own `MemoryMapLib` rows | - | `[uefi_fd] base = 0x9FD00000 size = 0x00200000`, `[boot_image] header_version = 1` |
+
+Consumed through UniXNU's own code rather than asserted: the shim is 192 bytes with `ARMd` at offset
+56, and the boot-image header it produces carries size `0x2000c0` at `0x9fd00000` - the exact FD
+length `[uefi_fd] size` demands, since `bootimg build` refuses any other.
+
+`board.toml [firmware]` now declares the checkout: four submodules (`Common/Mu`,
+`Common/Mu_OEM_Sample`, `Silicium-ACPI`, the pinned openssl tree - not `Binaries`, because odin is
+absent from `Project-Silicium/Device-Binaries` and its modules come from the importer), the inherited
+`Resources/MuPatches/Gic-Spurious.patch`, and twelve `PACKAGES_PATH` entries.
+
+One host constraint the build inherits: every one of these scripts, and UniXNU's own TOML loader,
+needs `python3` ≥ 3.11 for `tomllib`. This Mac resolves plain `python3` to Apple's 3.9 build, so the
+build has to run with a `python3` that points at `/opt/homebrew/bin/python3.13` first in `PATH`.
+
 ## Still required, and why nothing was invented for them
 
 
@@ -662,13 +709,13 @@ their sum is. Both rules are now implemented and pinned by the suite.
   `Panel_K8_42_02_0a_amoled_dsc_cmd.xml` - from the volume inside `xbl_a`, with the stock GUIDs.
   The bytes stay outside Git; the FDF entries in `uefi-odin` were rewritten to point at them.
   What is still missing on the firmware side is only the ACPI table `odin/DSDT.aml`.
-- **Mu-Silicium checkout inputs.** `board.toml` points `--uefi` at `uefi-odin`, and the driver
-  expects that directory to be a Mu-Silicium checkout: `Resources/Configs/odin.toml` (the
-  `[uefi_fd]` base and size compiled into BootShim), `BootShim/BootShim.S`,
-  `Resources/Scripts/mkbootimg.py` and the `[firmware] submodules` and `patches` lists. The
-  package repo carries the board delta only, so a firmware build still needs the Mu tree placed
-  around it. venus's `Resources/Configs/venus.toml` is the shape of what is missing; its values
-  are not odin's, because odin's stock boot image is header version 3.
+- ~~Mu-Silicium checkout inputs~~ closed on the board side by the 2026-11-06 work above: `uefi-odin`
+  now carries `BootShim/BootShim.S`, `Resources/Configs/odin.toml` (`base = 0x9FD00000`,
+  `size = 0x00200000`, `header_version = 1`) and `Resources/Scripts/mkbootimg.py`, and `board.toml`
+  declares `submodules`, `patches` and the twelve package paths. What is left is mechanical: the Mu
+  tree itself has to be placed around `Platforms/Xiaomi/odinPkg` before a build. `header_version = 1`
+  rather than venus's shape because this unit's stock `boot_a` is version 3 while the bundled
+  `mkbootimg.py` needs a separate `--dtb` for anything above 1, so only 0 and 1 are usable.
 - ~~DRAM size~~ closed by the 2026-11-05 measurement: an 8 GiB SKU. The applied DT splits it into
   `0x80000000+0x39700000` and `0xC0000000+0x1C0000000` around a 0x6900000 hole; the ADT takes one
   contiguous range, which is the full 8 GiB window starting at 0x80000000.

@@ -36,16 +36,28 @@ source = "device:dts/odin.dts"
 include_dirs = ["soc:dts"]
 
 [firmware]
-# Created by the firmware step: fetch the stock odin fastboot archive, extract inputs,
-# build the firmware DTB, check the memory map.
-# scripts/import-odin-uefi.py already generates Binaries/odin from the UEFI volume inside xbl_a.
-# It stays out of preflight until [firmware.image] pins the official archive, because right now its
-# only input is a read-only dump of this unit - a CI run could not satisfy it.
-# preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py"]
+# The firmware step's four board scripts, in the order the porting guide lists them: fetch and verify
+# the vendor archive, keep only the porting inputs, generate Binaries/odin from the UEFI volume inside
+# xbl_a, then check the vendor inputs and the memory map before EDK II runs.
+# docs/porting/packaging.md describes the first two; with [firmware.image] still unset they report the
+# local route instead of pretending an archive was verified: this unit's read-only dump in facts/
+# already matches every full-length digest in proprietary-files.txt, so both scripts skip and exit 0.
+# Pin the official archive in [firmware.image] and the same two commands download, MD5/SHA-256 verify,
+# extract and delete it, and the skip paths stop applying.
+preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py"]
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
 fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
-packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
+# The Mu-Silicium checkout that --uefi points at (docs/porting/uefi-firmware.md, "Mu-Silicium 布局").
+# Binaries is deliberately absent: odin is not in Project-Silicium/Device-Binaries, and this board's
+# vendor modules come from scripts/import-odin-uefi.py instead of a submodule.
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+# Inherited from the shared Mu tree, where the file lives (firmware.py applies it to the edk2 checkout
+# and reverts it after the build, preceded by git apply --check). Not exercised by an odin build yet.
+patches = ["Resources/MuPatches/Gic-Spurious.patch"]
+packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}",
+            "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium",
+            "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Xiaomi", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
 
 [firmware.defines]
 DEVICE_MODEL = "odin"
