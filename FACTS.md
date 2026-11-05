@@ -464,9 +464,10 @@ unixnu: ... UniXNU-odin is an EXAMPLE device repository (example = true in board
 copy it and fill in a real board
 ```
 
-That refusal is the tooling's own statement of what is missing, and it is the accurate one:
-userdata geometry, the root volume UUID, `Binaries/odin`, `odin/DSDT.aml` and the DRAM size are
-still unmeasured. Nothing in the chain is broken; the inputs are incomplete. The deps step left
+That refusal is the tooling's own statement of what is missing, and it is the accurate one: the
+root volume UUID, `Binaries/odin` and `odin/DSDT.aml` are still unmeasured. The storage geometry
+and the DRAM size were measured on this unit afterwards (see "Device measurements"). Nothing in
+the chain is broken; the inputs are incomplete. The deps step left
 the profile's build inputs on the host (`out/ipsw/21H461/`: the 46 MB decompressed kernelcache,
 `DeviceTree.j120ap.im4p`, two trustcaches), so prelink and payload have their inputs.
 
@@ -546,20 +547,42 @@ owns serial engine 2 and its pin group, so SE2 is not free for anything this por
 the touch engine's placement on SE11 is a deliberate non-collision rather than luck.
 
 
+## Device measurements (2026-11-05, unit 11b5d7c3)
+
+The unprivileged Android shell is walled by SELinux: dmesg, `/proc/partitions`, `/proc/cmdline`,
+the device tree and block sysfs are all denied, and `adb root` is refused on a user build, so these
+were read from a one-shot `fastboot boot` of TWRP 3.7.0 (`twrp-3.7.0_11-0-odinx.img`) that writes
+no partition. `facts/` holds the raw output and is git-ignored.
+
+| Fact | Value | Source |
+| --- | --- | --- |
+| Product / SKU | odin / odin, model 2106118C | `getprop` |
+| Build | `Xiaomi/missi/missi:17/CP2A.260605.016/...:user`, verifiedbootstate orange, flash.locked 1 | `getprop` |
+| HW | hwversion 7.9.0, cpuid 0x740e2934, hwlevel MP | cmdline |
+| Slot | `_a`, slot-count 2 | cmdline, fastboot |
+| eUFS part | Samsung KLUEG8UHDC-B0E1, rev 0200 | `sys/class/scsi_device/*/device` |
+| UFS logical block | 4096 B on LUN sda (erase-block-size 0x1000) | `queue/logical_block_size` |
+| userdata | sda33: start 23740416, size 471015384 in 512-B sectors -> first_lba 2967552, last_lba 61844474 in 4096-B LBAs | sysfs, GPT entry 61 |
+| userdata cross-check | `partition-size:userdata` 0x38263FB000 = 241159876608 B = 58876923 x 4096 | fastboot |
+| super | GPT entry 56, LBAs 698368..2926591 (2228224 x 4096 = 8.5 GiB) | GPT dump |
+| boot_a | sde12, 393216 sectors = 192 MiB, sha256 `e0c67f73...4fa6889` | sysfs, `dd` |
+| DRAM | reg `<0x0 0x80000000 0x0 0x39700000 0x0 0xc0000000 0x1 0xc0000000>`, ddr_device_type 0x08 | applied DT |
+| DRAM size | 7.897 GiB of a full 8 GiB window (hole 0x6900000 at 0xB9700000..0xC0000000); MemTotal 7378824 kB | DT, `/proc/meminfo` |
+| Panel | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`, mi,panel-id `<0x4b38 0x420200>`, oled_panel_id K8_0A | applied DT, cmdline |
+| Board DTB | model "Odin based on Qualcomm Technologies, Inc SM8350", compatible `qcom,lahaina-mtp`, `qcom,lahaina`, `qcom,mtp` | applied DT |
+
+The applied DT also carries the complete k8 panel node (timings, DCS sequences, TE/ESD GPIOs), so
+the panel XML set can be generated from `facts/odin-fdt.dts` instead of the vendor dtsi alone.
+
 ## Still required, and why nothing was invented for them
 
 
 - ~~GCC register offsets~~ closed by the clock layer above; ~~the eUFS branch family~~ closed by
   the storage family correction below, and the transport that needed it is now written.
-- **Userdata geometry** (storage): `first_lba`, `last_lba` and `lba_bytes` for the GPT entry named
-  `userdata` on *this* unit. Read it from a rooted Android shell, then convert to 4096-byte units:
-  ```sh
-  adb shell ls -l /dev/block/by-name/userdata        # which LUN partition it is
-  adb shell cat /sys/block/sda/queue/logical_block_size
-  adb shell cat /sys/block/sda/sdaN/start /sys/block/sda/sdaN/size   # 512-byte units
-  ```
-  `first_lba = start * 512 / 4096` and `last_lba = first_lba + size * 512 / 4096 - 1`. Never carry
-  another board's pair across: `userdata.py` computes the image capacity from them.
+- ~~Userdata geometry~~ closed by the 2026-11-05 measurement: `first_lba = 2967552`,
+  `last_lba = 61844474`, `lba_bytes = 4096`, now in `board.toml`. The partition starts at byte
+  12147647488 and spans 241159876608 B (224.57 GiB). Absolute LBAs: valid only while this GPT is
+  unchanged, so re-read them after any repartition.
 - **Root volume UUID** (storage): `payload.adt.root_match_volume_uuid` is the APFS root volume UUID
   of the OS image inside the selected IPSW. On macOS, attach the extracted disk image and read it
   (`diskutil apfs list`); it is a file-derived value, so it does not need the device.
@@ -571,7 +594,9 @@ the touch engine's placement on SE11 is a deliberate non-collision rather than l
   `0xf100000` (see the ACPI cross-check). Re-read `pinctrl-lahaina.c`'s register base against that
   distinction, or settle it from odin's own dumped DSDT, before `tb_pin_ctl()` is used on hardware.
 - **`odin/DSDT.aml`**: dumped from this unit's firmware, never copied from venus.
-- **DRAM size**: XBL-supplied, device only.
+- ~~DRAM size~~ closed by the 2026-11-05 measurement: an 8 GiB SKU. The applied DT splits it into
+  `0x80000000+0x39700000` and `0xC0000000+0x1C0000000` around a 0x6900000 hole; the ADT takes one
+  contiguous range, which is the full 8 GiB window starting at 0x80000000.
 - **Modem PIL versus DXE heap**: recorded in `uefi-odin` as an open conflict.
 
 ## Verification actually run

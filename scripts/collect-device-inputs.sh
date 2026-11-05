@@ -5,6 +5,10 @@
 #
 #   scripts/collect-device-inputs.sh            # adb must see the odin unit
 #
+# A production build denies most of these files to the shell user, so run this from a recovery
+# whose adbd is root (a one-shot `fastboot boot twrp.img`, nothing written) when the Android run
+# reports that a node exists but its geometry is unreadable. Both modes were used on 2026-11-05.
+#
 # Exit status: 0 complete, 2 partial (device visible but a block node was not readable), 1 refused.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,7 +19,28 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'collect: %s\n' "$*" >&2; exit 1; }
 
 command -v adb >/dev/null 2>&1 || die "adb is not installed"
-adb get-state >/dev/null 2>&1 || die "adb sees no device; connect odin over USB"
+adb devices | awk 'NR > 1 && $2 != "" {found = 1} END {exit !found}' || die "adb sees no device; connect odin over USB"
+
+# Several Android units can be attached at once (a tablet next to the phone is common). Pick the
+# one that reports odin, and only that one; ANDROID_SERIAL overrides the search when two odin
+# units are somehow attached.
+if [ -n "${ANDROID_SERIAL:-}" ]; then
+    serial=$ANDROID_SERIAL
+else
+    serial=
+    found=0
+    for s in $(adb devices | awk 'NR > 1 && $2 != "" {print $1}'); do
+        candidate=$(adb -s "$s" shell getprop ro.product.device 2>/dev/null | tr -d '\r')
+        if [ "$candidate" = "odin" ]; then
+            serial=$s
+            found=$((found + 1))
+        fi
+    done
+    [ "$found" -ne 0 ] || die "none of the attached devices reports product 'odin'; nothing collected"
+    [ "$found" -eq 1 ] || die "more than one odin is attached; set ANDROID_SERIAL to choose"
+fi
+
+adb() { command adb -s "$serial" "$@"; }
 
 # The only device this repository describes. A different product means a different GPT, DRAM size
 # and panel; collecting it would write plausible numbers into the wrong board.
@@ -38,14 +63,22 @@ save 'ls -l /dev/block/by-name' by-name.txt
 save 'cat /sys/class/scsi_device/*/device/vendor /sys/class/scsi_device/*/device/model /sys/class/scsi_device/*/device/rev' ufs-identity.txt
 save 'cat /sys/firmware/devicetree/base/model' dt-model.txt
 save 'cat /sys/firmware/devicetree/base/compatible' dt-compatible.txt
-save 'od -An -tx4 /sys/firmware/devicetree/base/memory@80000000/reg' dt-memory.txt
+# The node is plain `memory` on this unit; older trees declare it as memory@80000000.
+save 'for n in /sys/firmware/devicetree/base/memory /sys/firmware/devicetree/base/memory@*/reg; do [ -e "$n" ] && od -An -tx4 "$n"; done' dt-memory.txt
 save 'dmesg' dmesg.txt
 
-# A live device tree is the strongest hardware evidence, but dtc is absent from most Android
-# builds. When it is present, keep the text; otherwise the runbook says how to get it offline.
-if adb shell 'command -v dtc' 2>/dev/null | grep -q .; then
-    sh_out 'dtc -I fs -O dts /sys/firmware/devicetree/base' > "$facts/live-dtb.dts" || true
-    say "collect: live device tree -> facts/live-dtb.dts"
+# The applied device tree is the strongest board evidence (panel timings included) and is binary,
+# so it must bypass the shell's line ending translation. A denied read still prints an error on
+# the device, so redirect it there and require the FDT magic before keeping the file.
+if adb exec-out 'cat /sys/firmware/fdt 2>/dev/null' > "$facts/live.dtb" 2>/dev/null \
+        && [ "$(od -An -tx1 -N 4 "$facts/live.dtb" 2>/dev/null | tr -d ' \n')" = "d00dfeed" ]; then
+    say "collect: applied device tree -> facts/live.dtb ($(wc -c < "$facts/live.dtb") bytes)"
+    if command -v dtc >/dev/null 2>&1; then
+        dtc -I dtb -O dts "$facts/live.dtb" -o "$facts/live-dtb.dts" 2>/dev/null || true
+        say "collect: decompiled -> facts/live-dtb.dts"
+    fi
+else
+    rm -f "$facts/live.dtb"
 fi
 
 # userdata geometry. The symlink resolves to the block node; start/size are in 512-byte units and
@@ -68,9 +101,11 @@ else
     [ "$disk" = "$node" ] && disk=$(printf '%s\n' "$node" | sed 's/-[0-9][0-9]*$//')
     lbs=$(sh_out "cat /sys/class/block/$disk/queue/logical_block_size")
     if [ -z "$start" ] || [ -z "$size" ]; then
-        say "collect: $node exists but start/size are unreadable"
+        say "collect: $node exists but start/size are unreadable; rerun from a recovery whose adb is root"
+        say "collect: (one-shot 'fastboot boot twrp.img' writes nothing), or from a rooted build"
         status=2
     else
+        adb exec-out "dd if=/dev/block/$disk bs=4096 skip=1 count=33 2>/dev/null" > "$facts/gpt-primary.bin" 2>/dev/null || true
         first=$((start / 8))
         last=$(((start + size) / 8 - 1))
         {
@@ -97,9 +132,10 @@ else
 fi
 
 dram=$(sh_out 'grep MemTotal /proc/meminfo' | tr -s ' ')
+node=$(sh_out 'for n in /sys/firmware/devicetree/base/memory /sys/firmware/devicetree/base/memory@*/reg; do [ -e "$n" ] && od -An -tx4 "$n"; done' | tr '\n' ' ')
 say ""
 say "DRAM            ${dram:-unreadable (MemTotal in /proc/meminfo)}"
-say "memory node     $(sh_out 'od -An -tx4 /sys/firmware/devicetree/base/memory@80000000/reg')"
+say "memory node     ${node:-unreadable (/sys/firmware/devicetree/base/memory)}"
 say "                (base and size as XBL passes them; MemTotal is after kernel reservations)"
-say "meminfo, iomem, partitions, by-name, UFS identity and the device tree are in facts/"
+say "meminfo, iomem, partitions, by-name, UFS identity, the device tree and the primary GPT are in facts/"
 exit $status

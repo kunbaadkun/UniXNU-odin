@@ -17,7 +17,7 @@
 
 | 阶段 | 命令 | 期望 | 失败时 |
 | --- | --- | --- | --- |
-| A 设备输入 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 `first_lba/last_lba` | 退出码 2：换有 root 的 Android 或 recovery 再跑 |
+| A 设备输入 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 `first_lba/last_lba` | 退出码 2：换 root 的 recovery（`fastboot boot twrp.img`，不写分区）再跑 |
 | B 根卷 UUID | 见下文“根卷 UUID” | 36 字符 UUID | UUID 必须属于所选 IPSW 的 OS 卷 |
 | C 内核与用户态输入 | `scripts/package.sh --check --os 17` | 见下文“预检” | 按提示补齐 `board.toml` |
 | D 固件输入 | 见 [uefi-odin PORTING](https://github.com/qine233/uefi-odin/blob/main/Platforms/Xiaomi/odinPkg/PORTING-odin.md) | `Binaries/odin/`、`odin/DSDT.aml` 就位 | 缺 `Binaries/odin` 时固件不可编译 |
@@ -26,33 +26,39 @@
 ## A. 采集设备输入
 
 ```sh
-adb devices                       # 必须只有一个设备，且就是 odin
+adb devices                       # 只挑 product=odin 的那台，多台时用 ANDROID_SERIAL 指定
 scripts/collect-device-inputs.sh
 ```
+
+正式版 Android 的用户构建会把大部分节点对 shell 关掉（`adb root` 也会被拒），此时脚本退出码
+为 2。做法是 `fastboot boot` 一个 adb 为 root 的 recovery（一次性，不写任何分区），在 recovery
+里再跑同一个脚本；2026-11-05 就是这样采齐的。
 
 脚本只读，写出下列文件（`facts/` 已在 `.gitignore` 中）：
 
 | 文件 | 内容 | 用途 |
 | --- | --- | --- |
 | `userdata-geometry.txt` | 块节点、512 字节单位 start/size、换算后的 4096 字节 LBA | 填 `board.toml [userdata]` |
-| `dt-memory.txt` | `memory@80000000/reg` 的原始 32 位字 | 确认 DRAM 容量，改 `dts/odin.dts` |
+| `gpt-primary.bin` | 主 GPT 头与前 33 个 4K 扇区 | 核对所有分区的 first/last LBA |
+| `dt-memory.txt` | `memory/reg` 的原始 32 位字 | 确认 DRAM 容量，改 `dts/odin.dts` |
 | `by-name.txt`、`partitions.txt` | 分区表 | 核对 GUID/分区布局 |
 | `ufs-identity.txt` | UFS 厂商/型号/版本 | 确认 UFS 3.1 与 2 lane |
 | `meminfo.txt`、`iomem.txt` | 内核视角的内存 | 与保留区表交叉核对 |
 | `dmesg.txt` | 启动日志 | 查 `qca6490`、`fts`、`ufshcd` 实际绑定 |
-| `live-dtb.dts` | 设备上的实时设备树（有 `dtc` 时） | 最强的板级证据 |
-| `cmdline.txt` | 内核命令行 | 核对 `earlycon` 地址 |
+| `live.dtb` | 设备上的实时设备树（二进制） | 最强的板级证据；`dtc -I dtb -O dts` 可读 |
+| `cmdline.txt` | 内核命令行 | 核对面板、`earlycon`、slot |
 
-需要手填的只有一项：
+本机已测（2026-11-05），`board.toml` 已写入：
 
 ```toml
 [userdata]
-first_lba = <脚本输出>
-last_lba = <脚本输出>
+first_lba = 2967552          # sda33 start 23740416 x 512 / 4096
+last_lba = 61844474          # (start + size) x 512 / 4096 - 1
 lba_bytes = 4096
 ```
 
-若脚本提示未对齐 4096，不要填入；先查 `logical_block_size` 与分区表。
+UFS 逻辑块是 4096 字节（`queue/logical_block_size`），sysfs 的 start/size 是 512 字节单位。
+若 start 或 size 不是 8 的倍数，不要填入；先查块大小与分区表。
 
 ## 根卷 UUID
 
@@ -77,8 +83,13 @@ XBL 通过设备树传出，`MemTotal` 是内核扣除保留区后的值，不�
 
 | SKU | `dt-memory.txt` 应为 | `dts/odin.dts` 的 `reg` |
 | --- | --- | --- |
-| 8 GB | `80000000 00000000 00000002 00000000` | `<0 0x80000000 0x2 0x0>`（现值） |
+| 8 GB | 两段共约 7.9 GiB（本机实测，见下） | `<0 0x80000000 0x2 0x0>`（现值） |
 | 12 GB | 第二对 32 位字为 `0x3` | 改为 `<0 0x80000000 0x3 0x0>` |
+
+本机实测（2026-11-05）：DT `memory` 为
+`<0x0 0x80000000 0x0 0x39700000 0x0 0xc0000000 0x1 0xc0000000>`，`ddr_device_type = 0x08`，
+合计 7.897 GiB，落在 `0x80000000..0x280000000` 的 8 GiB 窗口内，中间有 `0x6900000` 的空洞；
+`MemTotal` 7,378,824 kB。这是 8 GB 版，ADT 按一个连续 8 GiB 区间发布。
 
 `hyp_mem` 在 `0x80000000/0x600000`，可用窗口不等于整段，但 ADT 只发布一个连续内存节点，
 保留区由保留区表单独表达。
