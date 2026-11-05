@@ -16,7 +16,7 @@
 | 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 采集脚本就绪，待 odin 上机 | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
-| 3 | 依赖解析 | `unixnu.lock` 10 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
+| 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 未编译：缺 `Binaries/odin`、`DSDT.aml`、面板 XML | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：缺几何与根卷 UUID | [docs/bringup-zh.md](docs/bringup-zh.md) |
