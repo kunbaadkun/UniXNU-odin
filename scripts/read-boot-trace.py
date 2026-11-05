@@ -178,7 +178,7 @@ def verdict(trace_lines, stages, handoff, abl_hits, trace_exists):
     elif handoff:
         said.append(f'handoff: {handoff}')
         if 'no entry HOB' in handoff:
-            said.append('=> the SEC entry-arg patch did not travel with this build (preflight entry 6)')
+            said.append('=> the SEC entry-arg patch did not travel with this build (preflight entry 7)')
         if 'is not a device tree' in handoff:
             said.append('=> x0 reached SEC but is not the applied DT; BootShim or ABL changed it')
         if 'map=FREE-MEMORY' in handoff:
@@ -289,7 +289,7 @@ def self_test():
 
         _, st2, h2, _, _ = classify_trace(SAMPLE_TRACE_NOHOB)
         said2 = ' '.join(verdict([], st2, h2, [], True))
-        check('a missing HOB is blamed on the patch', 'preflight entry 6' in said2)
+        check('a missing HOB is blamed on the patch', 'preflight entry 7' in said2)
 
     print(f'read-boot-trace self-test: {"FAILED " + str(failures) if failures else "all checks passed"}')
     return 1 if failures else 0

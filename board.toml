@@ -40,22 +40,23 @@ source = "device:dts/odin.dts"
 include_dirs = ["soc:dts"]
 
 [firmware]
-# The firmware step's seven board scripts, in the order the porting guide lists them: fetch and verify
-# the vendor archive, keep only the porting inputs, generate Binaries/odin from the UEFI volume inside
-# xbl_a, check the vendor inputs and the memory map, re-verify the authored DSDT against this unit's
-# own device tree, put the entry-argument HOB into the checkout's SEC, then compile the boot image's
-# device tree where [bootimg] dtb points. --require in the DSDT step means a build machine without the
-# review inputs fails.
+# The firmware step's eight board scripts. First odin's own overlay is installed into the checkout
+# (uefi-odin is the source of truth, and EDK II cannot read it as a WORKSPACE), then the order the
+# porting guide lists: fetch and verify the vendor archive, keep only the porting inputs, generate
+# Binaries/odin from the UEFI volume inside xbl_a, check the vendor inputs and the memory map,
+# re-verify the authored DSDT against this unit's own device tree, put the entry-argument HOB into the
+# checkout's SEC, then compile the boot image's device tree where [bootimg] dtb points. --require in
+# the DSDT step means a build machine without the review inputs fails.
 # docs/porting/packaging.md describes the first two; with [firmware.image] still unset they report the
 # local route instead of pretending an archive was verified: this unit's read-only dump in facts/
 # already matches every full-length digest in proprietary-files.txt, so both scripts skip and exit 0.
 # Pin the official archive in [firmware.image] and the same two commands download, MD5/SHA-256 verify,
 # extract and delete it, and the skip paths stop applying.
-# The SEC step is not one of the guide's: [firmware] patches is applied to the edk2 checkout, and the
-# handoff UniXNURamDiskDxe reads lives in the Mu-Silicium checkout's own Silicon/Silicium tree, so the
-# patch is carried in uefi-odin/Resources/Patches and applied there. It is idempotent and fails on a
-# checkout whose SEC no longer matches, instead of building firmware that silently drops x0.
-preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require", "scripts/apply-odin-sec-patch.py", "scripts/build-odin-dtb.py"]
+# The SEC step is not one of the guide's either: [firmware] patches is applied to the edk2 checkout,
+# and the handoff UniXNURamDiskDxe reads lives in the Mu-Silicium checkout's own Silicon/Silicium tree,
+# so the patch is carried in uefi-odin/Resources/Patches and applied there. It is idempotent and fails
+# on a checkout whose SEC no longer matches, instead of building firmware that silently drops x0.
+preflight = ["scripts/sync-odin-uefi.py", "scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require", "scripts/apply-odin-sec-patch.py", "scripts/build-odin-dtb.py"]
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
 fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"

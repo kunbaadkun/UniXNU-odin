@@ -169,11 +169,16 @@ export PATH="$TMPDIR/pybin:$PATH"
 
 ## 固件预检
 
-`board.toml [firmware] preflight` 按文档顺序列六条（下载 → 解包 → 生成 → 检查 → DSDT 复核 → 启动镜像设备树），
-构建固件前由 `unixnu` 依次执行。脚本的工作目录是构建树，板级仓库由 `UNIXNU_DEVICE` 给出，手动跑同一串时
-两个变量都要带上：
+`board.toml [firmware] preflight` 按文档顺序列八条（装差异 → 下载 → 解包 → 生成 → 检查 → DSDT 复核 →
+SEC 交接补丁 → 启动镜像设备树），构建固件前由 `unixnu` 依次执行。脚本的工作目录是构建树，板级仓库由
+`UNIXNU_DEVICE` 给出，手动跑同一串时两个变量都要带上。第一条与第七条写的是**构建检出**（`--uefi` 给的
+Mu-Silicium），所以单独跑这两条要把 `UNIXNU_UEFI` 指到检出；其余六条不碰检出的源码，可以对着 overlay
+本身跑：
 
 ```sh
+UNIXNU_UEFI=../Mu-Silicium UNIXNU_DEVICE=$PWD python3 scripts/sync-odin-uefi.py && \
+UNIXNU_UEFI=../Mu-Silicium UNIXNU_DEVICE=$PWD python3 scripts/apply-odin-sec-patch.py
+# 其余六条：
 UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/download-odin-firmware.py && \
 UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/extract-odin-firmware.py --delete-archive && \
 UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/import-odin-uefi.py && \
@@ -184,11 +189,13 @@ UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/build-odin-dtb.py
 
 | 脚本 | 钉住 `[firmware.image]` 时 | 现在（未钉住） |
 | --- | --- | --- |
+| `sync-odin-uefi.py` | 与钉住无关：按 `git -C ../uefi-odin ls-files` 的清单把本板差异装进构建检出（`BootShim/`、`Resources/Configs|Scripts|Patches|MuPatches/`、`Platforms/Xiaomi/`、`ACPI/Platforms/`→`Silicium-ACPI/Platforms/`），逐字节比对，缺了才写，写完再逐字节复核 | `sync-odin-uefi: all 22 overlay files installed in ../Mu-Silicium`；`--check` 只报漂移并退出 1 |
 | `download-odin-firmware.py` | 32 路 HTTP Range 断点续传，逐段 SHA-256 记进 `*.tgz.ranges.json`，整包 MD5 必校、SHA-256 有钉则校 | 报告走本机 dump 并退出 0 |
 | `extract-odin-firmware.py` | 流式解 tar，只留 `xbl*/uefi*/abl/aop*/devcfg/hyp/tz/dtbo/boot/vendor_boot/init_boot` 与小的 `flash_all`/`md5sum.xml`/`partition.xml`，写 `porting-inputs.json`，`--delete-archive` 删归档 | 同上跳过 |
 | `import-odin-uefi.py` | 从归档里的 `xbl.elf` 取卷 | 从 `facts/xbl_a.img` 取卷，94 模块 + 51 raw 文件 |
 | `check-odin-firmware.py` | 校验 vendor 输入、`odin.toml` 与内存图一致、`DXE.inc`/`APRIORI.inc` 全部可解析、拒收该放别处的 raw 配置 | `check-odin-firmware: all checks passed` |
 | `check-odin-dsdt.py --require` | 重编译 `DSDT.asl`、比对入库的 `DSDT.aml`、把每个寄存器窗口和中断对着 `facts/odin-fdt.dts` 校一遍，再做 decompile/recompile round trip | `16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified` |
+| `apply-odin-sec-patch.py` | 与钉住无关：把 `Resources/Patches/Sec-EntryArg.patch` 装进检出的 `Silicon/Silicium/SiliciumPkg` 五个 SEC 文件（x0→GUID HOB 交接），幂等，先 `git diff` 逐字节比对，锚点不符就报错停手 | `apply-odin-sec-patch: already applied in ../Mu-Silicium`；`--check-only` 只验证不落笔 |
 | `build-odin-dtb.py` | 与钉住无关：按 `[bootimg] dtb` 把 `device:dts/odin.dts` 连 SoC feed 的 `dts/` 一起编成 DTB，写进构建树，任何 dtc warning 都算失败 | `build-odin-dtb: …/build/odin/odin.dtb (6955 bytes)` |
 
 已完成解包的机器上前两条自己跳过：`porting-inputs.json` 记着归档已删除、来源 URL 与钉住的
@@ -206,21 +213,28 @@ cd ../UniXNU
 # bootimg: …/odin/boot/boot.img（带 payload 85536768 字节；--ramdisk none 时 1650688 字节）+ boot.json
 ```
 
-启动镜像还得装得进要刷的分区：本机实测 85020672 字节被接受并 `Booting OKAY`，202461184 字节在
-`Booting` 中途断；`max-download-size` 是 805306368 字节，所以那不是下载缓冲的限制。这就是
-`[payload] size_mib` 从 192 降到 80 的原因——卷本身还得装下 51937280 字节的 `kernel.macho`，装不下时
-`payload.build()` 会直接拒绝。
+启动镜像的大小有一条实测边界：`fastboot boot` 在 85020672 字节给出 `Booting OKAY`，在 202461184 字节
+死在 `Booting` 中途（`usb_read failed`）；`max-download-size` 是 805306368 字节，所以那不是下载缓冲的
+限制。`boot_a` 分区是 201326592 字节（本机 dump 的实际大小），192 MiB 的卷加固件本来就放不进分区，这条
+也写在 `board.toml [payload]` 的注释里——但那个失败出在一次性启动上，一次性启动不写分区，所以「放不下
+分区」解释的是刷写，解释不了这次 `Booting`：能被证实的只有「这台机器接受约 85 MB 的一次性启动、不接受
+约 202 MB」。因此 `[payload] size_mib = 80`，卷本身还得装下 51937280 字节的 `kernel.macho`，装不下时
+`payload.build()` 会直接拒绝。2026-11-06 重打包的 payload 是 85536768 字节，比那个「已被接受」的最大值
+大 516096 字节（FD 内容增长带来的 gzip 体积差）：如果下一次一次性启动又死在 `Booting`，先把 `size_mib`
+降到 78 再试，不要先怀疑固件内容。
 
-`--uefi` 指向铺了 odin 差异的 Mu-Silicium 检出：`Platforms/Xiaomi/odinPkg`、`Resources/Configs/odin.toml`、
-`BootShim/BootShim.S`、`Resources/Scripts/mkbootimg.py`，再
-`cp -R ../uefi-odin/ACPI/Platforms/Xiaomi/odin Silicium-ACPI/Platforms/Xiaomi/`（`odin.dsc:95` 的
-`odin/AcpiTables.inf` 从这里解析）。四个子模块与 `Mu_Basecore` 用 SSH 补齐，Mu 的 pip 依赖装在用户站点，
+`--uefi` 指向铺了 odin 差异的 Mu-Silicium 检出，这些差异现在由预检第一条 `scripts/sync-odin-uefi.py`
+按 `uefi-odin` 自己的 Git 清单装进去：`BootShim/`、`Resources/Configs/odin.toml`、
+`Resources/Scripts/mkbootimg.py`、`Resources/Patches/`、`Resources/MuPatches/`、`Platforms/Xiaomi/odinPkg`
+和 `ACPI/Platforms/Xiaomi/odin` → `Silicium-ACPI/Platforms/Xiaomi/odin`（`odin.dsc:95` 的
+`odin/AcpiTables.inf` 从这里解析）。以前这六处是文档里的手动 `cp`，换台没做过的机器就会报一堆不指名
+这一步的缺文件错。四个子模块与 `Mu_Basecore` 用 SSH 补齐，Mu 的 pip 依赖装在用户站点，
 原因都记在 [../FACTS.md](../FACTS.md)。`bootimg` 单独跑不会自动读 `[bootimg] dtb`（只有 `release` 会解析），
 所以要显式 `--dtb`。
 
 ## FD 里到底有没有模块，以及 x0 的去向（2026-11-06）
 
-两条只能在产物上验的规则，构建日志一句都不会提醒：
+三条只能在产物上验的规则，构建日志一句都不会提醒；第三条说的是怎么读产物本身：
 
 1. **FV 的内容清单是 `[FV.*]` 里的 `INF`（本板即 `Include/DXE.inc` 与 `RAW.inc`），`APRIORI DXE {…}` 只
    决定已在卷里的模块的调度顺序。**只在 APRIORI 出现的模块会被 GenFds 静默丢掉。核对方式（不要看
@@ -254,11 +268,11 @@ cd ../UniXNU
 地改下去，并固定记录基线 Mu-Silicium `f971025b5`。检出升级后重做补丁的做法：
 
 ```sh
-# 1) 在干净检出上按上面五处改好，2) 重新生成补丁，3) 同步两处副本
+# 1) 在干净检出上按上面五处改好，2) 重新生成补丁并放回 overlay，3) 装进检出（预检第一条就是它）
 git -C Mu-Silicium diff -- Silicon/Silicium/SiliciumPkg > uefi-odin/Resources/Patches/Sec-EntryArg.patch
-cp uefi-odin/Resources/Patches/Sec-EntryArg.patch Mu-Silicium/Resources/Patches/
+cd UniXNU-odin && UNIXNU_UEFI=../Mu-Silicium python3.13 scripts/sync-odin-uefi.py
 # 改 board.toml 里记的基线修订号，然后只验证不落笔：
-cd UniXNU-odin && UNIXNU_UEFI=../Mu-Silicium python3.13 scripts/apply-odin-sec-patch.py --check-only
+UNIXNU_UEFI=../Mu-Silicium python3.13 scripts/apply-odin-sec-patch.py --check-only
 ```
 
 打没打上，用 FD 自己说话：SEC 是 FD 里不压缩的那一段，HOB 的 16 字节应当能在 FD 里搜到，且偏移等于
@@ -279,6 +293,15 @@ EOF
 `GicV3DisableInterruptSource`——否则 acknowledge 之后同一条中断立刻再触发，把那颗 CPU 饿死。核对方法：
 构建日志有 `git -C …mu_basecore-8f10084c apply …`，`FVMAIN.Fv` 里能搜到 `cannot be masked`，构建完
 `mu_basecore` 的 `git status` 为空。改 Mu-Silicium 自己的文件（SEC 那处 x0 交接）不能用这条路，见上一节。
+
+3. **FD 的 sha256 只是这一份产物的标识，不是内容检查。** 2026-11-06 实测：预检从七条变八条——第一条
+   `sync-odin-uefi.py` 把原本写在三处文档里的手动 `cp` 变成脚本，而它装完之后逐字节复核，检出里 22 个
+   文件一个都没被改动——重编后的 FD 却有 1,058,661 字节不同：第一个差异在 `0x7a010`（那之前逐字节相同），
+   从 `0xc0000` 往后取 256 字节窗口在新 FD 里整段搜不到，所以不是单纯的整体挪位；
+   `find Build/odinPkg/DEBUG_CLANGPDB -name '*.efi' -newermt …` 显示 160 个模块全部重新链接。结论：源码
+   没变、FD 变了不代表固件变了，看内容要用上面第 1、2 条那些检查（`FV/Ffs/` 的目录名、`FVMAIN.inf` 的
+   `EFI_FILE_NAME`、GUID 与专有字符串的命中次数、和 `Sec.map` 对齐的偏移），FD 恒为 `0x200000`、
+   `FVMAIN.Fv` 的大小（现在 `0x90b000`）是第二好的信号。
 
 `example` 锁已在 2026-11-06 解除（内存图、userdata 几何、根卷 UUID 与 DSDT 全部取自本机 11b5d7c3），
 不需要再拿临时副本抬标志：
@@ -415,7 +438,7 @@ DiskIo/Partition/UFSDxe/Fat 之后，还在 APRIORI DXE 里排了顺序，所以
 
 ```sh
 cd UniXNU-odin
-python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v9.img
+python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v10.img
 # 已有拉回的文件时不必连设备：
 python3.13 scripts/read-boot-trace.py parse facts/boot-trace/20261106-050702/
 ```

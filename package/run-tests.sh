@@ -49,4 +49,5 @@ run gpu-power      "$out/gpu-power-tests"
 run ufs-transport  "$out/ufs-transport-tests"
 run ufs-smmu       "$out/ufs-smmu-tests"
 run boot-trace     python3 "$here/../scripts/read-boot-trace.py" --self-test
+run uefi-sync      python3 "$here/../scripts/sync-odin-uefi.py" --self-test
 exit $status

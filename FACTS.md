@@ -1093,9 +1093,16 @@ which adds the GIC patch below): payload image
 `/tmp/odin-payload-v8.img` 85,536,768 bytes (sha256 `272cfd5918fbd6da7e92de83e65411565666b132af734d3f28e20b65a9a3076a`,
 ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd-v8.img` 1,650,688 bytes
 (sha256 `235b5178e0adb9f73afda79e94b0346163b061b771e0110e023dea3964837d0d`), FD sha256
-`e8ba59ce2e58739556802536b29d94700d1769119aaad03033f7f1c03ee0cca5`, DTB sha256 `48cc079c…`. Both are under
-the 85,020,672-byte size this unit has already been shown to accept and boot from, so `fastboot boot` is
-the route; the payload's kernel copy still carries the stage probe with `--reset-delay 6` and no panic
+`e8ba59ce2e58739556802536b29d94700d1769119aaad03033f7f1c03ee0cca5`, DTB sha256 `48cc079c…`. *The sentence
+that followed was wrong and is corrected here rather than left standing:* it claimed both images were
+"under the 85,020,672-byte size this unit has already been shown to accept and boot from". 85,536,768 is
+**above** 85,020,672 by 516,096 bytes - the arithmetic was never checked - and 85,020,672 is not a size
+this unit booted from either: it is the one `fastboot boot` that answered `Booting OKAY`, and that boot
+produced no visible firmware run at all (the section above: the payload was stopped before BDS because
+`DarwinBoot` was not in the volume). What is actually established about size is the pair of measurements
+in the table at the top of this file, and the reason `[payload] size_mib` is 80 stays the payload volume
+needing to hold `kernel.macho` while the image stays near the size the unit is known to accept. The
+payload image's kernel copy still carries the stage probe with `--reset-delay 6` and no panic
 screen, which is what makes the run end by itself.
 
 ## The GIC spurious-interrupt patch was public after all (2026-11-06)
@@ -1177,7 +1184,7 @@ without a Data seed, which is the same gate seen from the other side.
 ### The next device session, in order
 
 1. Power-key hold 10-15 s until the board answers `fastboot devices`; `getvar product` must read `odin`.
-2. `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v9.img` - one-shot boot,
+2. `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v10.img` - one-shot boot,
    no partition written, waits for the firmware to end its own run, pulls `UNIXNU.TXT` and
    `UefiLog0..4.txt`, prints the verdict.
 3. If it reports no root: `fastboot flash boot_a <TWRP image>` and reboot into it. A flashed recovery
@@ -1228,6 +1235,99 @@ which cannot carry a driver archive at all (no `ios-obj` compile records), so ro
 source-build OS profile - the route the docs mark as not qualified for historical iOS 17 results - or
 an explicit acceptance that odin boots as far as kernel entry and no further. Everything before that
 line is ready; the images are staged and the instruments are in the firmware.
+
+## The manual copies became preflight entry one, and the FD hash turned out to mean nothing (2026-11-06, 07:00-07:35)
+
+`--uefi ../Mu-Silicium` is not a checkout this board owns, so every odin firmware file had to be put
+into it by hand, and the instruction lived in three places: `Platforms/Xiaomi/odinPkg`,
+`Resources/Configs/odin.toml`, `BootShim/BootShim.S`, `Resources/Scripts/mkbootimg.py` and
+`cp -R ACPI/Platforms/Xiaomi/odin → Silicium-ACPI/Platforms/Xiaomi/` (which is where `odin.dsc:95`
+resolves `odin/AcpiTables.inf`). A machine that had never done them failed with messages about missing
+files that did not name this step, and the failure looked like a firmware bug.
+
+`scripts/sync-odin-uefi.py` is that step now, as entry one of eight. It takes its manifest from the
+overlay's own Git index (`git -C uefi-odin ls-files -z`) filtered to the prefixes that belong in a
+firmware tree - `BootShim/`, `Resources/Configs|Scripts|Patches|MuPatches/`, `Platforms/Xiaomi/`,
+`ACPI/Platforms/` - and maps `ACPI/Platforms/` to `Silicium-ACPI/Platforms/`. Two details are the point
+of the design rather than decoration:
+
+- The whitelist exists because the overlay repository also tracks `README.md`, `ACPI/README.md` and
+  `.gitignore` - 25 tracked files, of which 22 belong in a firmware tree - and installing those three
+  would overwrite the checkout's own notes with this board's. The first version of the script listed
+  all 25, which is how the filter got written.
+- Nothing outside those prefixes is touched: `Binaries/odin` is `import-odin-uefi.py`'s output (generated
+  from the vendor volume, never committed) and `Silicon/Silicium` is `apply-odin-sec-patch.py`'s, which
+  runs later in the same list - so entry one can never undo the SEC handoff.
+
+It refuses a target that is not the firmware checkout (`$UNIXNU_UEFI` without
+`Silicon/Silicium/SiliciumPkg/Sec`), compares by bytes instead of by name, installs nothing under
+`--check` and exits 1 on drift, and after installing re-reads every destination rather than trusting
+the copy. Measured against the real tree: `all 22 overlay files installed`; drift injected by deleting
+`Resources/Patches/Sec-EntryArg.patch` and appending `# drift` to `Include/RAW.inc` reported exactly
+those two and exit 1; the install run then said `22 overlay files in ../Mu-Silicium, 2 installed, 20
+already current`, the re-check was clean and `grep -c drift` on the file was 0.
+
+The same shape as `read-boot-trace.py`: the logic is asserted on the host, so a regression is a failed
+suite rather than a broken firmware build. `--self-test` builds a throwaway overlay/checkout pair in a
+temporary directory and checks thirteen things - the refusal, the manifest being the Git index filtered
+by prefix, drift listing all six uninstalled files, `--check` writing nothing and exiting 1, install
+copying six, `ACPI/Platforms` landing in `Silicium-ACPI/Platforms`, `README.md`/`.gitignore` **not**
+installed, a second install being a no-op, a clean `--check` afterwards, a locally edited file being
+caught byte for byte and repaired, and a file newly added to the overlay being picked up without
+editing this script. It is suite 15 (`uefi-sync`) of `package/run-tests.sh`, which is now 15 green
+lines.
+
+## Why an FD sha256 is not a content check (2026-11-06)
+
+The eight-entry build produced a different FD, and there was nothing in the tree to explain it: the
+checkout held exactly the overlay's 22 files before the build (`--check`: `all 22 overlay files
+installed`) and still does after it (`0 installed, 22 already current`), so the inputs were the v9
+build's inputs.
+Comparing the FD extracted from `/tmp/odin-fd-v9.img` with the new one:
+
+| Measurement | Value |
+| --- | --- |
+| FD size | both `0x200000` |
+| differing bytes | 1,058,661 of 2,097,152 |
+| first differing byte | `0x7a010`; before it the two are identical |
+| 256-byte windows sampled from the old FD | `0x0`, `0x40000`, `0x80000` found at the same offset; `0xc0000`, `0x100000`, `0x140000`, `0x180000` found **nowhere** in the new FD |
+| `find Build/odinPkg/DEBUG_CLANGPDB -name '*.efi' -newermt …` | 160 modules newer, **0** older - the whole tree relinked |
+| build date string in the FD | `Nov  5 2026` at `0xab68` in both, so that one module was not recompiled |
+| `FVMAIN.Fv` size | `0x908c70` → `0x90b000` |
+
+So a relink of the same sources moves content around inside the volume, and "the FD changed" carries no
+information on its own. What does carry information, and what was re-run against the new build before
+any image was repacked: the `FV/Ffs/` directories (`75CA63AD…UniXNURamDiskDxe`, `1B64AF87…DarwinBoot`,
+`6E2F6B4E…OdinBringupLog`, `9B665204…UniXNU`, `29B950CF…UniXNUDxe`) with one `EFI_FILE_NAME` line each
+in `FVMAIN.inf`; in `FVMAIN.Fv` the entry-arg HOB GUID twice, `UNIXNURAMDISK` 7, `DarwinBoot` 4,
+`fdt handoff:` 3, `memory map:` 1, `FREE-MEMORY` 1, `Spurious GIC interrupt` 1, `cannot be masked` 1,
+`unixnu.toml %a` 1; the HOB GUID once in the FD at `0xcb78`, which is `gSiliciumEntryArgHobGuid`'s
+address in `Sec.map` (`SecCleanInvalidateDataCacheAll` `0x75000`, `gSecEntryArg0` `0x790b8`); and the
+checkout's SEC still carrying the four patch anchors with `apply-odin-sec-patch.py --check-only`
+reporting `already applied`. Hashes are still recorded below, as identifiers of the bytes that go to
+the unit - just not as evidence.
+
+Repacked from that build: `/tmp/odin-payload-v10.img` 85,536,768 bytes (sha256
+`860d63a4f044415dd016a6e02d1a45b2cd6946549106cba7cd986c3077714a2f`, `boot.json` kernel sha256
+`6cfe4697…`, ramdisk 83,886,080, `shim_bytes` 192, `header_version` 1) and `/tmp/odin-fd-v10.img`
+1,650,688 (`673a93a16104faa75bf503857128a5e5c729c946e5d5e4e84fa95d852dd78f2e`); FD
+`59d21101570fbce32a8af2427331552810d776903425c6b72e4129df9966d917`, DTB `48cc079c…` unchanged from v8,
+which is itself the reproducibility counter-example: `build-odin-dtb.py` runs dtc over the same sources
+every build and the digest is stable, so the FD's movement is the EDK II link, not the board's inputs.
+The v9 pair is retired.
+
+The size note that goes with them, because the earlier claim in this file was wrong: the payload image
+is 85,536,768 bytes, 516,096 **above** the largest size this unit has ever answered `Booting OKAY` to
+(85,020,672, recorded in the table at the top of this file). That gap is the FD's own growth
+gzip-compressed inside the kernel section, not a change of policy. It is not a proven limit either -
+`max-download-size` reads 805,306,368, and the failure at 202,461,184 was a `fastboot boot`, which
+writes no partition, so "too big for the partition" explains a flash and does not explain that
+`Booting` break. So if the next one-shot boot dies mid-`Booting` the first move is `size_mib = 78`,
+before any suspicion of the firmware content, and the second is that the FD-only image (`--ramdisk
+none`, 1,650,688 bytes) is the one this unit has booted before.
+
+`fastboot devices` and `adb devices` were checked again at the end of this step (07:35): still nothing.
+The unit needs the physical power-key hold, so the v10 pair stays staged.
 
 ## Still required, and why nothing was invented for them
 

@@ -17,7 +17,7 @@
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@7fffe97` | 完成（v0.3.1：八核按本机 DT 分成 4×A55 / 3×A78 / 1×X1） | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `8f774244…`） | 已编译，预检七条全绿，`[firmware] patches` 也第一次真正生效（GIC 未注册 handler 的电平中断会被 mask）。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上；trace 驱动新增 `fdt handoff:` / `memory map:` 两行，第一跑就能自己回答「payload 那块内存还在不在」 | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `59d21101…`，只是这一份产物的标识：整树重编会重链 160 个模块，字节不可复现） | 已编译，预检八条全绿（第一条 `sync-odin-uefi.py` 把 overlay 差异装进检出，不再靠手动 `cp`），`[firmware] patches` 也真正生效（GIC 未注册 handler 的电平中断会被 mask）。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上；trace 驱动新增 `fdt handoff:` / `memory map:` 两行，第一跑就能自己回答「payload 那块内存还在不在」 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `boot.img` 85,536,768 B（80 MiB payload + 定时 reset），FD-only 1,650,688 B | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下）。两个镜像已按带 HOB 的新 FD 重打，等设备回来 `fastboot boot` | [docs/bringup-zh.md](docs/bringup-zh.md) |
@@ -64,7 +64,7 @@
 | boot 头 | `header_version = 3`（偏移 40 的 u32），kernel/tags/page 字段在 v3 移到 vendor_boot | `board.toml [bootimg]` |
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
 | CPU 簇 | 4×Cortex-A55 `0x400`/域 0、3×Cortex-A78 `0x79a`/域 1、1×Cortex-X1 `0x800`/域 2 | `sm8350.dtsi` 核身份与 `capacity-dmips-mhz` |
-| 一次性启动实测 | 85,020,672 B 被接受并 `Booting OKAY`；202,461,184 B 在 `Booting` 中途断；`max-download-size` 是 805306368 B，所以不是下载缓冲的限制 | `[payload] size_mib = 80`（镜像还得装得进要刷的分区） |
+| 一次性启动实测 | 85,020,672 B 给出 `Booting OKAY`；202,461,184 B 死在 `Booting`（`usb_read failed`）；`max-download-size` 是 805306368 B，所以不是下载缓冲上限这条被排除了。注意失败发生在**一次性启动**上，一次性启动不写分区，所以「装不进分区」只解释刷写、不解释这次失败：能证实的边界只有「约 85 MB 接受、约 202 MB 不接受」 | `[payload] size_mib = 80`（`boot_a` 是 201,326,592 B，192 MiB 的卷本来就放不下；现在的 payload 85,536,768 B 比上面那个已接受值大 516,096 B，死了先降 `size_mib`） |
 | 活动槽位 | `slot-count: 2`；`current-slot` 在一次失败启动链里从 `b` 变成 `a`（ABL 自动切槽），而 `facts/` 里的镜像全是 `_a` 的 dump | 本仓库的 dump 能原样回滚槽位 a |
 | A/B 启动计数 | `slot-retry-count:a` 6、`:b` 5，两槽 `slot-successful` 都是 no | 计数耗尽就把手机打回 fastboot；原厂 `boot_a` 刷回 + `set_active a` 即恢复 |
 | root 采集通道 | 一次性 `fastboot boot` TWRP 会被这套 ROM 拒（`Load Error`），但把 TWRP 写进 `boot_a` 再 `fastboot reboot` 就进得去 recovery 拿 root；原厂 ROM 本身没有 `su` | 采集 root：`fastboot flash boot_a twrp.img` → `reboot` → 完事再 `fastboot flash boot_a facts/boot_a.img` |
@@ -92,7 +92,8 @@ sh package/run-tests.sh
 | `gpu-power` | 分阶段上电、投票位、GDSC 状态判定 |
 | `ufs-transport` | UTRD 字段、响应头、adopt 顺序、失败隔离 |
 | `ufs-smmu` | SMR/S2CR/CBAR 规划、接管复位、拒绝路径 |
-| `boot-trace` | `scripts/read-boot-trace.py` 的读回判定：ABL 消息顺序、`fdt handoff` 三种失败、缺 HOB 归因到预检第 6 条、`map=FREE-MEMORY` 的告警 |
+| `boot-trace` | `scripts/read-boot-trace.py` 的读回判定：ABL 消息顺序、`fdt handoff` 三种失败、缺 HOB 归因到预检第 7 条、`map=FREE-MEMORY` 的告警 |
+| `uefi-sync` | `scripts/sync-odin-uefi.py --self-test`：临时造一对 overlay/检出树，断言清单来自 overlay 的 Git 索引、`ACPI/Platforms`→`Silicium-ACPI/Platforms` 映射、`README.md`/`.gitignore` 不被装、漂移逐字节检出、装第二次是空操作、`$UNIXNU_UEFI` 指错就拒收 |
 
 ## 闸门
 
@@ -133,17 +134,17 @@ sh package/run-tests.sh
 
 | 目的 | 命令 | 期望 |
 | --- | --- | --- |
-| 主机测试 | `sh package/run-tests.sh` | 14 行 `all checks passed` |
+| 主机测试 | `sh package/run-tests.sh` | 15 行 `all checks passed` / `all assertions passed` |
 | CI 主机测试 | `.github/workflows/host-tests.yml` | 每次 push 重跑同一套件 |
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
-| 结构预检 | `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches`（`example` 已解除，不再需要临时副本抬标志） |
+| 结构预检 | `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 61 patches`（`example` 已解除，不再需要临时副本抬标志；这一步要用 `PATH` 里有 3.11+ 的 `python3`，本机是 `/tmp/py313bin/python3 -> python3.13`） |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
-| 启动读回 | `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v9.img`（离线解析用 `parse <dir>`） | 一条 `fastboot boot`（不写分区）→ 自己结束 → 挂载 logfs 拉回 `UNIXNU.TXT` 与 `UefiLog*.txt` → 打印结论；拿不到 root 或整机挂住时**明确停下并报出原因**，不做任何写入 |
+| 启动读回 | `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v10.img`（离线解析用 `parse <dir>`） | 一条 `fastboot boot`（不写分区）→ 自己结束 → 挂载 logfs 拉回 `UNIXNU.TXT` 与 `UefiLog*.txt` → 打印结论；拿不到 root 或整机挂住时**明确停下并报出原因**，不做任何写入 |
 | UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
-| 板级预检（`[firmware] preflight` 七条） | 由 `./unixnu firmware` 一次跑完（`$UNIXNU_UEFI` 即构建检出）；单跑前六条用 `UNIXNU_UEFI=../uefi-odin`，第七条 `python3 scripts/apply-odin-sec-patch.py` 必须 `UNIXNU_UEFI=../Mu-Silicium`（它改的是检出里的 `Silicon/Silicium`，`--check-only` 只验证不落笔） | 七条都退出 0，第五条打印 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`，第六条打印 `apply-odin-sec-patch: Sec-EntryArg.patch applied to ../Mu-Silicium (f971025b5)`，末条打印 `build-odin-dtb: …/build/odin/odin.dtb (476052 bytes)`；未钉住归档时前两条如实报告走本机 dump |
-| 固件构建 | `./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8` | `firmware: …/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`，2,097,152 B；`FVMAIN.Fv` 内可逐字节命中 `DSDT.aml`，五个 UniXNU/odin 模块的 `FILE_GUID` 各命中 2 次，FD 偏移 `0xcb78` 是 SEC 的 entry-arg HOB GUID；日志里有 `git -C …mu_basecore-8f10084c apply …/Gic-Spurious.patch`，构建后该检出 `git status` 为空 |
+| 板级预检（`[firmware] preflight` 八条） | 由 `./unixnu firmware` 一次跑完（`$UNIXNU_UEFI` 即构建检出）；第一条 `scripts/sync-odin-uefi.py` 与第七条 `scripts/apply-odin-sec-patch.py` 改的是检出，单跑必须 `UNIXNU_UEFI=../Mu-Silicium`（后者 `--check-only` 只验证不落笔），其余六条可对着 overlay 本身跑 `UNIXNU_UEFI=../uefi-odin` | 八条都退出 0：第一条打印 `sync-odin-uefi: all 22 overlay files installed in ../Mu-Silicium`，第六条打印 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`，第七条打印 `apply-odin-sec-patch: … applied to ../Mu-Silicium (f971025b5)`，末条打印 `build-odin-dtb: …/build/odin/odin.dtb (476052 bytes)`；未钉住归档时第二、三条如实报告走本机 dump |
+| 固件构建 | `./unixnu firmware -D ../UniXNU-odin --uefi ../Mu-Silicium -j 8` | `firmware: …/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`，2,097,152 B，`FVMAIN.Fv` 0x90b000；**FD 的 sha256 不是内容检查**（整树重编会重链全部 160 个 `.efi`，同一份源码两次产出差 1,058,661 字节），结论看这些：`FV/Ffs/` 里 `UniXNURamDiskDxe`/`DarwinBoot`/`OdinBringupLog`/`UniXNU`/`UniXNUDxe` 各有目录且 `FVMAIN.inf` 逐条列出、`FVMAIN.Fv` 内可逐字节命中 `DSDT.aml`、entry-arg HOB GUID 在 FD 偏移 `0xcb78`（= `Sec.map` 里 `gSiliciumEntryArgHobGuid` 的地址）、`Spurious GIC interrupt`/`cannot be masked` 各 1 次；日志里有 `git -C …mu_basecore-8f10084c apply …/Gic-Spurious.patch`，构建后该检出 `git status` 为空 |
 | 引导负载 | `./unixnu payload`（种子读 `UniXNU/unixnu.local.toml`，不入库） | `payload/payload.img` 80 MiB + `payload.json`，内含 `kernel.macho`、ADT、`unixnu.toml`；阶段探针带 `--reset-delay 6`，panic screen 因放不下已关 |
-| 启动镜像 | `./unixnu bootimg --dtb <tree>/build/odin/odin.dtb` | 带 payload 85,536,768 B、`--ramdisk none` 1,650,688 B，都写 `boot.json` 并逐段回读校验；一次性启动要留在本机已验证可 `Booting OKAY` 的量级内 |
+| 启动镜像 | `python3.13 ./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium --dtb <tree>/build/odin/odin.dtb`（`--ramdisk none` 出一份只有 FD 的） | 带 payload 85,536,768 B、`--ramdisk none` 1,650,688 B，都写 `boot.json` 并逐段回读校验；payload 比本机唯一一次给出 `Booting OKAY` 的 85,020,672 B **大** 516,096 B（FD 内容增长挤出来的 gzip 体积），所以下次一次性启动若死在 `Booting`，先把 `[payload] size_mib` 降到 78 再怀疑固件内容 |
 | DSDT 复核（单独跑） | `python3 scripts/check-odin-dsdt.py` | 无 acpica 或无 `facts/` 时打印 `skipped` 并退出 0；有则重编译、对照设备树、验证 round trip |
 | 完整打包 | `scripts/package.sh --os 17 --uefi ../Mu-Silicium` | `example` 已解除，能走到 payload/userdata 步骤；仍缺 `--unique-chip-id` |
 
