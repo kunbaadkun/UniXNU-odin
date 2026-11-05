@@ -102,8 +102,8 @@ sh package/run-tests.sh
 | `unique_chip_id` | `required` | 每次构建用 `--unique-chip-id` 传入，不入库 | `board.toml [payload.adt]` |
 | `root_match_volume_uuid` | 已设（04769D26…） | 已满足：IPSW 的 System 卷 | `board.toml [payload.adt]` |
 | `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
-| `CONFIG_XNU_NATIVE_UFS` | 未设 | SM8350 UFS 组件可编译 | `configs/odin_defconfig` |
-| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | A660 驱动组件可编译 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_UFS` | 未设 | 「可编译」这一步本机做不到：`build-arm-driver.py` 要 XNU **源码构建**的 compile record（`build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/…cpo.json`），本机内核是打过补丁的 prelinked cache（`kernel.json` 里 `abi_qualified = false`）。要么换源码 OS profile，要么就不指望根挂载 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | 同一道闸门（驱动归档走的都是源码构建记录）；SM8350 的寄存器/时钟事实已在 `package/OdinGpuPower.c` 等主机测试里钉住 | `configs/odin_defconfig` |
 | `[userdata]` 几何 | 已填（2967552..61844474） | 2026-11-05 实测，重分区后需重测 | `board.toml` |
 
 运行期门控（任一不满足即拒绝，不会带病继续）：

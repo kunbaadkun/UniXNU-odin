@@ -1138,6 +1138,54 @@ What the withdrawal of that claim is worth as a lesson: an absence proved by sea
 is not an absence in the ecosystem, and `patches = []` was written as though it were settled. The
 correction is in the same places the claim was.
 
+### What the host tooling can and cannot verify for a kernel-side component (2026-11-06)
+
+`docs/porting/drivers.md` #3 makes board drivers a device-repository thing: sources under `package/`,
+recipe under `scripts/`, and the command (or `component:<ID>`) placed in `[kernel] archives`. The
+reference recipe is `scripts/build-arm-driver.py`, and running it for an existing component shows the
+gate immediately:
+
+```sh
+cd UniXNU && python3 scripts/build-arm-driver.py RamBlock
+# FileNotFoundError: …/UniXNU/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/
+#   iokit/DEVELOPMENT/IOPlatformExpert.cpo.json
+```
+
+So driver archives compile against **XNU source-build compile records** (`ios-obj`), and this port's
+kernel step produces a patched prelinked cache instead - `kernel.json` reports `native_sha256` and
+`original_sha256`, `abi_qualified = false`, `runtime_qualified = false`, and there is no `ios-obj` tree
+under `UniXNU/build`. Consequences, stated plainly:
+
+- A native UFS or native Adreno **component** cannot be compiled or linked for `ipados-17.7.11-21H461`
+  on this machine, so tasks #15 and #13 stop at the host-tested register and transport models in
+  `package/OdinUfs*.{c,h}` and `package/OdinGpu*.{c,h}`. Those models are where the SM8350 facts are
+  pinned; they are not the driver, and are not claimed as one.
+- The board's own selection already says so rather than pretending: `[components] include` lists five
+  SoC-neutral components (`ArmDTPlatform`, `ArmCpu`, `SoftwareAES`, `XnuPrelink`, `DarwinBoot`),
+  `[kernel]` has **no** `archives` key, and the feed's `configs/sm8350.config` reads "Nothing is
+  enabled here until an SM8350-scoped implementation exists".
+- QEMU is the documented pre-hardware route (`docs/porting/bring-up.md`, `scripts/qemu-entry/make-dt.py`,
+  `gdb-stop.py`), but `qemu-system-aarch64` is not installed here, and the generator "describes QEMU and
+  uses QEMU values only" - so it would re-verify platform-generic entry, which is not the unknown on
+  this board, at the cost of several hundred MB of host dependencies. Not installed.
+
+What is left is therefore ordered and small: the device run of the images built today (the instruments
+now exist to make that run answer something), and a decision about the OS storage path - a source-build
+OS profile, or no root mount. `payload.py` refuses to build a payload that claims `native-ufs-root=1`
+without a Data seed, which is the same gate seen from the other side.
+
+### The next device session, in order
+
+1. Power-key hold 10-15 s until the board answers `fastboot devices`; `getvar product` must read `odin`.
+2. `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v9.img` - one-shot boot,
+   no partition written, waits for the firmware to end its own run, pulls `UNIXNU.TXT` and
+   `UefiLog0..4.txt`, prints the verdict.
+3. If it reports no root: `fastboot flash boot_a <TWRP image>` and reboot into it. A flashed recovery
+   boots on this ROM while `fastboot boot` of the same image is refused by authentication, which is why
+   `boot_a` is the route; then `read-boot-trace.py parse <directory>` on the pulled files.
+4. `fastboot flash boot_a facts/boot_a.img`, `set_active a`, reboot, and check
+   `getprop sys.boot_completed` is `1` - the owner's phone, unchanged apart from what was read.
+
 ## Still required, and why nothing was invented for them
 
 
