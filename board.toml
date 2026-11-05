@@ -142,9 +142,17 @@ size_mib = 80
 loader = "firmware"
 title = "UniXNU"
 # This board has no accessible console during bring-up - the GENI debug UART named by the tree is on
-# internal pins, not USB - so a stop has to be visible on the panel instead of silent. The payload step
-# patches the panic screen into a copy of the kernel rather than the shipped Mach-O.
-panic_screen = true
+# internal pins, not USB, the recovery kernel is built without CONFIG_DEVMEM, and the panel cannot be
+# read from a host - so a stop has to announce itself some other way.
+# The two candidates do not fit in this kernel copy at the same time: with the stage 3 probe cave
+# claimed, the panic screen measures 0xa1f bytes at 0xfffffff0073f0620 while the shared padding ends
+# at 0xfffffff0073f0ff0, and patch-xnu-entry-probe.py refuses rather than half-covering it. Between a
+# panel nobody can read and a boot that comes back on its own and can be measured, the reset wins -
+# and reaching the probe site is itself the observation. To read the panel instead, set
+# panic_screen = true and unset this delay, which is what the 2026-11-06 runs did, and hold the unit
+# ready to recover it by hand: with --no-reset a stop leaves the phone hung with no USB at all.
+panic_screen = false
+entry_probe_reset_delay = 6
 kernel_args = ["-v", "serial=3"]
 
 [package]

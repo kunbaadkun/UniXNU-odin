@@ -124,6 +124,12 @@ XBL 通过设备树传出，`MemTotal` 是内核扣除保留区后的值，不�
 `hyp_mem` 在 `0x80000000/0x600000`，可用窗口不等于整段，但 ADT 只发布一个连续内存节点，
 保留区由保留区表单独表达。
 
+2026-11-06 再用厂商自己的固件日志复核（`logfs` 上的 `UefiLog*.txt`，见文末），XBL/UEFI 口径与
+上面完全一致：`Rank 0 size = 8192 MB, Rank 1 size = 0 MB`、`Total Installed RAM : 8192 MB
+(0x0200000000)`、`Total Available RAM : 8087 MB (0x01F9700000)`，两段
+`0x80000000+0x39700000` 与 `0xC0000000+0x1C0000000`；LPDDR5、启动时 1555 MHz、上限 3196 MHz。
+内存图注释里「本移植还没量过的真实容量」至此闭合。
+
 ## 固件输入（不可入库）
 
 | 输入 | 来源 | 放置位置 |
@@ -297,3 +303,48 @@ adb shell getprop sys.boot_completed       # 1，系统回来了
 | UFS 型号 | `FACTS.md` | 与 `OdinUfsBoard.h` 的 2 lane / 0xE0 一致 |
 | Wi-Fi | `FACTS.md` | 已定：本机设备树是 `qcom,cnss-qca6490`，无 `wil6210` |
 | 触摸方向 | `FACTS.md` | 实机点按四角与实际坐标比对 |
+
+## 读回固件的启动日志（logfs，2026-11-06 起为唯一通道）
+
+这台机器在无人值守下没有控制台：设备树点名的调试串口 `qcom,qup_uart@98c000` 在主板内测点上、不在
+USB 上；recovery 内核 `# CONFIG_DEVMEM is not set`（mknod 出来也只会 ENXIO），DDR 读不回来；面板
+主机看不见。能读回来的只有厂商自己留在 eUFS 上的日志卷：
+
+```sh
+adb -s 11b5d7c3 shell 'mkdir -p /dev/logfs && mount -t vfat /dev/block/sda13 /dev/logfs'
+adb -s 11b5d7c3 pull /dev/logfs/UefiLog1.txt /tmp/odin-uefilog/    # 厂商 UEFI 每次启动一个文件
+adb -s 11b5d7c3 pull /dev/logfs/UNIXNU.TXT /tmp/                   # 我们固件自己的 trace（可能不存在）
+```
+
+`logfs`（`sda13`）是 FAT 卷，放 `UefiLog0..4.txt`，每个启动 64 KiB，旧的滚动覆盖，重启不清空——
+所以一次「没有任何画面、也没有 USB」的启动照样留下一条完整线索。ABL 在 ExitBootServices 时落盘，
+判读就看最后几行：
+
+| 日志结尾 | 含义 |
+| --- | --- |
+| `No match found for Soc Dtb type` / `Appended Soc Device Tree blob not found` | 启动镜像里附加的设备树没有 `qcom,msm-id`，ABL 直接拒收，shim 根本没被跳进去 |
+| `ApplyOverlay: ufdt apply overlay failed` / `Dtb overlay failed` | 有 `qcom,msm-id` 了，但那棵树没有 `/__symbols__`，dtbo 覆盖层贴不上去 |
+| `Apply Overlay total time: …` + `Start EBS [ … ]` | 交接成功，控制权进了我们的固件卷 |
+| 后面再没有我们的行 | 停止点在固件内部，用 `UNIXNU.TXT` 继续定位 |
+
+启动镜像的设备树因此不能由本移植自己编：`scripts/build-odin-dtb.py` 现在从 `vendor_boot` 里按
+`qcom,msm-id` 切出厂商的基座 SoC 树（本机是 `Lahaina V2.1 SoC`，476052 字节、3043 个节点、带
+`/__symbols__`）， blob 不入库。`dts/odin.dts` 仍然只服务 payload 的硬件树与 ADT/DSDT 比对。
+
+我们自己的 trace 由 `OdinBringupLog` 写在同一个卷上（`UNIXNU.TXT`）：它排在 APRIORI DXE 里
+DiskIo/Partition/UFSDxe/Fat 之后，所以「文件存在」本身就说明存储栈起来了。行内含义：
+
+| 看到 | 结论 |
+| --- | --- |
+| 没有文件 | 停止点在存储栈之前（或驱动没被派发） |
+| 只有 `entry` | DXE 派发到我了，但一直没挂上可写卷 |
+| `t1 tick … t2 tick …` | 固件在第 N 秒还活着，行里的计数说明当时存在哪些子系统 |
+| `EndOfDxe` / `ReadyToBoot` / `BeforeExitBootServices` | 三个里程碑按序出现，缺口在哪就停在下一阶段 |
+
+注意 EFI 变量这条路在本机不落盘：厂商 BDS 自己打印 `INFO: UEFI NV tables are enabled as VOLATILE!`，
+刷完一次启动后 `uefivarstore`（`sde60`）仍只有原有 14 个变量——文件是唯一可靠的仪器。
+
+最后一条是操作安全：payload 内核探针若用 `--no-reset`（`panic_screen = true` 且不给
+`entry_probe_reset_delay`），一旦停在 panic screen 就会**整机挂住且不出现在 USB 上**，主机做任何事都
+没用，只能长按电源键 10–15 秒强制重启；恢复后第一件事是 `fastboot flash boot_a facts/boot_a.img`
+把机主的原厂启动分区刷回去。无人值守的轮次请保持 `entry_probe_reset_delay = 6`。

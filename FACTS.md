@@ -920,7 +920,25 @@ adb shell 'mkdir -p /dev/logfs && mount -t vfat /dev/block/sda13 /dev/logfs'
 adb pull /dev/logfs/UNIXNU.TXT          # the firmware's own trace, if there is one
 ```
 
+### The two kernel instruments do not fit in the same padding
+
+`patch-xnu-entry-probe.py` offers exactly two ways for a stopped kernel to say so, and this kernel copy
+carries room for one of them:
+
+| Setting | Result on the 2026-11-06 kernel copy |
+| --- | --- |
+| `panic_screen = true` alone | patches (this is what the hung run above used, together with `--no-reset`) |
+| `entry_probe_reset_delay` alone | patches: stage 1/2 bars plus a stage 3 reset N seconds after the MMU is on |
+| both | refused: with the stage 3 cave claimed, the panic screen compiles to `0xa1f` bytes at `0xfffffff0073f0620` while the shared padding ends at `0xfffffff0073f0ff0`, and the script exits rather than half-covering `panic()` |
+
+So the board now takes the timed reset and drops the panic screen. It is not a preference between two
+equally good instruments: a panel cannot be read from this host, a hang cannot be recovered from this
+host, and a boot that resets itself after six seconds at a known kernel site can be both measured and
+repeated. `panic_screen = true` with no reset delay is still the right setting for a run with someone
+beside the phone, and the board comment says so.
+
 ### Device state as of now
+
 
 The phone is **hung at the payload boot above** - no USB, no fastboot, no adb - and only the physical
 power-button hold brings it back. `current-slot` is **a**, `slot-retry-count:a` read 6, and `boot_a`

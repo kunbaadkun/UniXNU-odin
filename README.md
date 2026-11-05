@@ -20,7 +20,7 @@
 | 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 85,020,672 B（80 MiB payload + panic screen） | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；仍无画面，下一步用 logfs 读回固件自己的 trace | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 85,487,616 B（80 MiB payload + 定时 reset） | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下） | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
