@@ -273,6 +273,13 @@ print(hex(fd.find(g)), fd.count(g))                      # 期望 0xcb78 附近�
 EOF
 ```
 
+`[firmware] patches` 走的是另一条路：驱动把它打在 **edk2（mu_basecore）** 检出上，构建后必然 revert，
+所以只有 Mu 树里的文件能从这里进来。目前一条：`Resources/MuPatches/Gic-Spurious.patch`（与兄弟板
+`uefi-sheng@66421cb` 逐字节一致，sha256 `62d09395…`），它给 GICv3 没有注册 handler 的电平中断分支加
+`GicV3DisableInterruptSource`——否则 acknowledge 之后同一条中断立刻再触发，把那颗 CPU 饿死。核对方法：
+构建日志有 `git -C …mu_basecore-8f10084c apply …`，`FVMAIN.Fv` 里能搜到 `cannot be masked`，构建完
+`mu_basecore` 的 `git status` 为空。改 Mu-Silicium 自己的文件（SEC 那处 x0 交接）不能用这条路，见上一节。
+
 `example` 锁已在 2026-11-06 解除（内存图、userdata 几何、根卷 UUID 与 DSDT 全部取自本机 11b5d7c3），
 不需要再拿临时副本抬标志：
 
@@ -408,7 +415,7 @@ DiskIo/Partition/UFSDxe/Fat 之后，还在 APRIORI DXE 里排了顺序，所以
 
 ```sh
 cd UniXNU-odin
-python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v8.img
+python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v9.img
 # 已有拉回的文件时不必连设备：
 python3.13 scripts/read-boot-trace.py parse facts/boot-trace/20261106-050702/
 ```

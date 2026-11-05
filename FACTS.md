@@ -1088,7 +1088,8 @@ the one overlap that is fatal by construction - a ramdisk under the firmware vol
 BootShim's own copy. The driver's entry line no longer prints `sysmem=0x80000000+0x0`, which was the
 unset PCD, not the platform.
 
-Repacked after the rebuild, both staged for the next device session: payload image
+Repacked after the rebuild, both staged for the next device session (since superseded by the v9 pair,
+which adds the GIC patch below): payload image
 `/tmp/odin-payload-v8.img` 85,536,768 bytes (sha256 `272cfd5918fbd6da7e92de83e65411565666b132af734d3f28e20b65a9a3076a`,
 ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd-v8.img` 1,650,688 bytes
 (sha256 `235b5178e0adb9f73afda79e94b0346163b061b771e0110e023dea3964837d0d`), FD sha256
@@ -1096,6 +1097,46 @@ ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd
 the 85,020,672-byte size this unit has already been shown to accept and boot from, so `fastboot boot` is
 the route; the payload's kernel copy still carries the stage probe with `--reset-delay 6` and no panic
 screen, which is what makes the run end by itself.
+
+## The GIC spurious-interrupt patch was public after all (2026-11-06)
+
+The record in this file, in `board.toml` and in `porting.toml` said Mu-Silicium ships only four
+`Resources/MuPatches/*.patch` files and "no public copy of Gic-Spurious.patch could be found", so
+`[firmware] patches` stayed empty rather than pointing at a file that would fail `git apply --check`.
+The search was run against the firmware tree alone. `UniXNU/uefi-sheng` carries it:
+
+```
+Resources/MuPatches/{Auth-Service, AsmMacroLib, Boot-Manager, Timer, Usb-Bus, Gic-Spurious}.patch
+```
+
+so the sibling SM8350 board has the same four plus two more, and `shengPkg/PORTING.md:36` states what
+it is for: "masks interrupts with an unregistered handler, including IPCC INTID `0x105`". The patch
+adds, in the no-handler branch of `GicV3IrqInterruptHandler`, a `GicV3DisableInterruptSource` before
+the end-of-interrupt, and then reports a source that refuses to mask. Without it, a level interrupt
+that fires with nobody registered is acknowledged and re-fires forever on the same CPU.
+
+That is not hypothetical here: the DSDT declares five SPIs (UFS, two UARTs, GPU, GPIO), the IPCC block
+is `qcom,ipcc@408000` in this unit's own tree, and the firmware brings GPIO and PMIC level interrupts
+up before their drivers can register a handler.
+
+Odin now carries the file byte for byte (`sha256
+62d09395b43bd998b8f84da293ae0d7aba4aa1f27ec9c539ab89efdc1d24464e`) in `uefi-odin/Resources/MuPatches`,
+and `board.toml` sets `patches = ["Resources/MuPatches/Gic-Spurious.patch"]`. This is also the first
+use of that key, and it behaves the way the driver documents: `[firmware] patches` resolves
+`uefi / patch` and applies it to the **edk2** checkout, which is correct here because the target file,
+`ArmPkg/Drivers/ArmGicDxe/GicV3/ArmGicV3Dxe.c`, lives in Mu_Basecore - it applies cleanly at the pinned
+`8f10084c`, and both functions it calls are in that file at lines 366 and 395. The build log shows the
+apply, `mu_basecore` is left with an empty `git status` afterwards, and the rebuilt `FVMAIN.Fv` carries
+`Spurious GIC interrupt` and `cannot be masked` once each. FD size unchanged at `0x200000`.
+
+Repacked: `/tmp/odin-payload-v9.img` 85,536,768 bytes (sha256
+`5ab3167b83d5ec9ef39bb960bde1aef4507a3a850959323711753a956f3af4c1`), `/tmp/odin-fd-v9.img` 1,650,688
+(`040c8bb8402c3966c58c86296bdd22993e78abb8070cc206569188d96cf0ce33`), FD `8f774244bdc32012…`. The v8
+pair is retired.
+
+What the withdrawal of that claim is worth as a lesson: an absence proved by searching one repository
+is not an absence in the ecosystem, and `patches = []` was written as though it were settled. The
+correction is in the same places the claim was.
 
 ## Still required, and why nothing was invented for them
 

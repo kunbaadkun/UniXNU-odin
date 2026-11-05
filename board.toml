@@ -63,15 +63,18 @@ fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 # Binaries is deliberately absent: odin is not in Project-Silicium/Device-Binaries, and this board's
 # vendor modules come from scripts/import-odin-uefi.py instead of a submodule.
 submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
-# Inherited from the shared Mu tree, where the file lives (firmware.py applies it to the edk2 checkout
-# and always reverts it, preceded by git apply --check). Measured 2026-11-06: Mu-Silicium f971025 ships
-# Resources/MuPatches/{Auth-Service,Boot-Manager,Timer,Usb-Bus}.patch and no Gic-Spurious.patch, and no
-# public copy of that file could be found, so the entry is commented out rather than pointing at a file
-# that does not exist - the build would stop on the apply --check. The behaviour it carries, per the
-# sibling SM8350 record, is masking a level interrupt that has no registered handler after it is
-# acknowledged, because such a source re-fires and starves the CPU. Re-add it under [firmware] patches
-# once odin has its own copy of the patch.
-patches = []
+# firmware.py applies these to the **edk2** checkout (git -C edk2 apply, always reverted, preceded by
+# git apply --check), and this one belongs there: it patches ArmPkg/Drivers/ArmGicDxe/GicV3/ArmGicV3Dxe.c
+# in Mu_Basecore, where the file applies cleanly at the pinned 8f10084c. It masks a level interrupt that
+# has no registered handler after acknowledging it, because such a source re-fires immediately and
+# starves the CPU - the case this board is about to hit, since IPCC, GPIO and PMIC level interrupts all
+# come up before their drivers register. Carried in uefi-odin/Resources/MuPatches, sha256
+# 62d09395b43bd998b8f84da293ae0d7aba4aa1f27ec9c539ab89efdc1d24464e, byte-identical to the sibling SM8350
+# board's copy (uefi-sheng@66421cb). The earlier note here claimed no public copy existed; that was
+# checked against Mu-Silicium alone and is withdrawn.
+# Changes that belong to the Mu-Silicium checkout itself cannot ride here - see the seventh preflight
+# entry, scripts/apply-odin-sec-patch.py, for the SEC handoff.
+patches = ["Resources/MuPatches/Gic-Spurious.patch"]
 packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}",
             "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium",
             "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Xiaomi", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
