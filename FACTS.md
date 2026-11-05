@@ -1003,6 +1003,71 @@ Build after the change: four new modules compiled (`UniXNUPkg/Application/UniXNU
 and it needs a power-key hold before the next measurement. Nothing here claims an XNU handoff until the
 trace file or a `DARWINBOOT: command line:` observation says so.
 
+*Two claims in that paragraph did not survive the measurement described in the next section:* only two
+of the four modules were actually in the volume, and compiling a module is not the same as shipping it.
+
+## An APRIORI entry does not put a module in the volume, and SEC never saved x0 (2026-11-06)
+
+Reading the FD for the bytes a module can only come from, rather than trusting the `Building ...` lines:
+
+| Check | Result before this section | Result now |
+| --- | --- | --- |
+| `FV/Ffs/` directories | `UniXNU`, `UniXNUDxe`, `Sec`, `DiskIoDxe`, `Fat` present; **no `UniXNURamDiskDxe`, no `DarwinBoot`, no `OdinBringupLog` in `FVMAIN.inf`** | all three in `FVMAIN.inf` |
+| `FVMAIN.Fv` searched for each module's `FILE_GUID` as EDK II stores it (`<IHH` + 8 raw bytes) | `UniXNURamDiskDxe` 0, `DarwinBoot` 0 | 2 and 2 (FFS header plus UI/name) |
+| `FVMAIN.Fv` for the strings only those binaries carry | `UNIXNURAMDISK` 0, `DarwinBoot` 0 | 7 and 4 |
+| FD size | `0x200000` | `0x200000`, `FVMAIN.Fv` taken `0x8ce380` → `0x908c70` |
+
+The cause is a rule the build never states: `[FV.*]` content is the `INF` lines of that FV (and of the
+`DXE.inc`/`RAW.inc` it includes), while `APRIORI DXE { INF ... }` only *orders the dispatch* of files
+the volume already lists - and this build's GenFds drops an APRIORI-only entry without a word. `UniXNU`
+and `UniXNUDxe` were in `odin.fdf` proper, so they shipped; the ramdisk driver and the loader were put
+in `APRIORI.inc` only, so the FD still had no path from the ramdisk to a Mach-O. sheng's placement is
+`Include/DXE.inc:47-50`, in front of `DiskIoDxe`/`Fat` - `uefi-odin` now lists all three there, and the
+`APRIORI.inc` entries stay, for dispatch order, with the rule written next to them.
+
+The second half of the handoff was missing in the firmware tree itself, in code this board shares with
+every other Silicium board: `UniXNURamDiskDxe` reads `/chosen linux,initrd-start|end` from the FDT whose
+physical address arrives in **x0**, published from a GUID HOB `0xDAEE82E6-8090-4E72-BFB9-78C13CD4E359`.
+`grep -rni EntryArg` over `Silicon/Silicium`, `Common/Mu` and `Common/Mu_OEM_Sample` returns nothing, and
+`SiliciumPkg.dec [Guids]` declares only the token space - so upstream Mu-Silicium's SEC discards x0 and
+the driver can only print `no entry argument HOB`. The chain does reach SEC: `BootShim.S` copies the FD
+and jumps with `br x5` without touching x0, and ABL's LinuxLoader leaves the *applied* tree there (the
+same convention the vendor kernel uses), so the value is present and simply never stored.
+
+`uefi-sheng@66421cb` is the proven implementation of the missing link, and its `Silicon/Silicium` tree is
+otherwise **byte-identical** to this checkout's (`Exception.S`, `Sec.h`, `ArchSec.c` diff clean), which is
+what makes the delta reviewable: `ModuleEntryPoint.S` stores x0 into a `.quad` slot in the entry section,
+`Sec.c` publishes it with `BuildGuidDataHob` after `PlatformPeim ()`, and the FD/stack maintenance changed
+from `InvalidateDataCacheRange` to `WriteBackInvalidateDataCacheRange` - without that, a plain invalidate
+of the region the slot lives in can discard the value before it is read. `SecCleanInvalidateDataCacheAll`
+(Helper.S, set/way clean+invalidate of every level to LoC) and the `msr SPSel, #1` at entry come along,
+because both are about state ABL leaves behind rather than about sheng's own debugging. What was *not*
+taken: sheng's per-constructor `DEBUG` calls, `CheckHobList()` and the split constructor list - those
+print to a serial port this board cannot read and hardcode a constructor order.
+
+The change is five hunks over the shared tree, and `[firmware] patches` cannot carry it: `firmware.py`
+applies those to the **edk2** checkout (`git -C edk2 apply`), while these files belong to the Mu-Silicium
+checkout. So it ships as `uefi-odin/Resources/Patches/Sec-EntryArg.patch` and a seventh preflight entry,
+`scripts/apply-odin-sec-patch.py`, which reads `$UNIXNU_UEFI`, is idempotent (`apply --reverse --check`
+first), refuses a checkout whose SEC no longer matches the patch's pinned revision `f971025b5` instead of
+half-applying, and after applying re-reads the four anchors the driver depends on - the `str x0, [x1]`,
+the `BuildGuidDataHob` call, the `[Guids]` entry in `Sec.inf` and the declaration in `SiliciumPkg.dec`.
+
+Verified against the rebuild, not against the source: `SILICIUM_UEFI.fd` at offset `0xcb78` carries the
+HOB GUID's 16 bytes - the SEC image is the uncompressed part of the FD, and that offset is exactly
+`gSiliciumEntryArgHobGuid`'s address in `Sec.map` - and the same GUID occurs once more inside `FVMAIN.Fv`,
+where `UniXNURamDiskDxe` keeps its own copy. `Sec.map` lists `SecCleanInvalidateDataCacheAll` at `0x75000`
+and `gSecEntryArg0` at `0x790b8`.
+
+Repacked after the rebuild, both staged for the next device session: payload image
+`/tmp/odin-payload-v6.img` 85,536,768 bytes (sha256 `11a490ae941c5c168f9a5b85cd9c2efa965d847b875303c61f95f2acba3a01c0`,
+ramdisk 83,886,080 = the whole `[payload] size_mib = 80`), FD-only `/tmp/odin-fd-v6.img` 1,650,688 bytes
+(sha256 `d3662ef19663a201105a7f1e6de28dbd0f940d4d189f7bf47b8dfd5a4b197dd9`), FD sha256
+`f4edc3da223531d7bbb44c420992d182a9e3e5b3c93b828fdaf0265befbcda12`, DTB sha256 `48cc079c…`. Both are under
+the 85,020,672-byte size this unit has already been shown to accept and boot from, so `fastboot boot` is
+the route; the payload's kernel copy still carries the stage probe with `--reset-delay 6` and no panic
+screen, which is what makes the run end by itself.
+
 ## Still required, and why nothing was invented for them
 
 

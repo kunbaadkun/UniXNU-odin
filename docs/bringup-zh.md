@@ -203,7 +203,7 @@ cd ../UniXNU
 
 ./unixnu bootimg -D ../UniXNU-odin --uefi ../Mu-Silicium \
   --dtb out/odin/ipados-17.7.11-21H461/odin/tree/build/odin/odin.dtb
-# bootimg: …/odin/boot/boot.img（带 payload 85020672 字节；--ramdisk none 时 1134592 字节）+ boot.json
+# bootimg: …/odin/boot/boot.img（带 payload 85536768 字节；--ramdisk none 时 1650688 字节）+ boot.json
 ```
 
 启动镜像还得装得进要刷的分区：本机实测 85020672 字节被接受并 `Booting OKAY`，202461184 字节在
@@ -217,6 +217,61 @@ cd ../UniXNU
 `odin/AcpiTables.inf` 从这里解析）。四个子模块与 `Mu_Basecore` 用 SSH 补齐，Mu 的 pip 依赖装在用户站点，
 原因都记在 [../FACTS.md](../FACTS.md)。`bootimg` 单独跑不会自动读 `[bootimg] dtb`（只有 `release` 会解析），
 所以要显式 `--dtb`。
+
+## FD 里到底有没有模块，以及 x0 的去向（2026-11-06）
+
+两条只能在产物上验的规则，构建日志一句都不会提醒：
+
+1. **FV 的内容清单是 `[FV.*]` 里的 `INF`（本板即 `Include/DXE.inc` 与 `RAW.inc`），`APRIORI DXE {…}` 只
+   决定已在卷里的模块的调度顺序。**只在 APRIORI 出现的模块会被 GenFds 静默丢掉。核对方式（不要看
+   `Building …` 行）：
+
+   ```sh
+   python3 - <<'EOF'
+   import pathlib, struct
+   def gb(t):
+       p = t.split('-'); return struct.pack('<IHH', int(p[0],16), int(p[1],16), int(p[2],16)) + bytes.fromhex(p[3]+p[4])
+   b = pathlib.Path('Mu-Silicium/Build/odinPkg/DEBUG_CLANGPDB/FV/FVMAIN.Fv').read_bytes()
+   for name, g in {'UniXNURamDiskDxe': '75CA63AD-FBAE-4A06-92A0-F937C671251D',
+                   'DarwinBoot': '1B64AF87-8415-4B57-9B16-680D70913B9F',
+                   'OdinBringupLog': '6E2F6B4E-9E1D-4F2A-8F3C-0A71D6C4B159'}.items():
+       print(name, b.count(gb(g)))          # 期望 ≥1；0 就是没打进去
+   EOF
+   grep -c EFI_FILE_NAME Mu-Silicium/Build/odinPkg/DEBUG_CLANGPDB/FV/FVMAIN.inf
+   ```
+
+2. **`UniXNURamDiskDxe` 读的是 SEC 发布的 GUID HOB，upstream Mu-Silicium 的 SEC 没有这一步**：它拿到
+   ABL 留在 x0 的（已叠加 dtbo 的）设备树物理地址后就丢掉了，所以那个驱动只会打印
+   `UNIXNURAMDISK: no entry argument HOB`，ramdisk 永远不成卷。改动由兄弟 SM8350 板（`uefi-sheng`）
+   提供，共五处：入口汇编把 x0 存进本节 `.quad` 槽、`Sec.c` 在 `PlatformPeim()` 之后
+   `BuildGuidDataHob`、FD/栈的缓存维护从 `InvalidateDataCacheRange` 换成
+   `WriteBackInvalidateDataCacheRange`（不改就会把刚写进去的值连同所在缓存行一起丢掉），`Sec.inf`
+   声明 GUID，`SiliciumPkg.dec` 定义 GUID。它改的是 Mu-Silicium 自己的 `Silicon/Silicium`，而
+   `[firmware] patches` 是往 **edk2** 检出上打的（`git -C edk2 apply`），所以走不通；改由第七条预检
+   `scripts/apply-odin-sec-patch.py` 应用 `uefi-odin/Resources/Patches/Sec-EntryArg.patch`。
+
+这个脚本可重复执行（先 `apply --reverse --check` 判断已打过），遇到不匹配的检出会拒绝而不是半个补丁
+地改下去，并固定记录基线 Mu-Silicium `f971025b5`。检出升级后重做补丁的做法：
+
+```sh
+# 1) 在干净检出上按上面五处改好，2) 重新生成补丁，3) 同步两处副本
+git -C Mu-Silicium diff -- Silicon/Silicium/SiliciumPkg > uefi-odin/Resources/Patches/Sec-EntryArg.patch
+cp uefi-odin/Resources/Patches/Sec-EntryArg.patch Mu-Silicium/Resources/Patches/
+# 改 board.toml 里记的基线修订号，然后只验证不落笔：
+cd UniXNU-odin && UNIXNU_UEFI=../Mu-Silicium python3.13 scripts/apply-odin-sec-patch.py --check-only
+```
+
+打没打上，用 FD 自己说话：SEC 是 FD 里不压缩的那一段，HOB 的 16 字节应当能在 FD 里搜到，且偏移等于
+`Sec.map` 里 `gSiliciumEntryArgHobGuid` 的地址（当前构建是 `0xcb78`）：
+
+```sh
+python3 - <<'EOF'
+import pathlib
+g = bytes.fromhex('e682eeda9080724ebfb978c13cd4e359')   # DAEE82E6-8090-4E72-BFB9-78C13CD4E359
+fd = pathlib.Path('Mu-Silicium/Build/odinPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd').read_bytes()
+print(hex(fd.find(g)), fd.count(g))                      # 期望 0xcb78 附近、1 次
+EOF
+```
 
 `example` 锁已在 2026-11-06 解除（内存图、userdata 几何、根卷 UUID 与 DSDT 全部取自本机 11b5d7c3），
 不需要再拿临时副本抬标志：
