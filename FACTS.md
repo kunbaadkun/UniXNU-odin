@@ -705,6 +705,17 @@ Two more claims the tree corrected while drafting, both recorded in the table's 
 it prints `skipped` and exits 0 on a machine that has neither acpica nor `facts/`, because the
 committed `.aml` builds regardless.
 
+## The vendored checkout files, compared with upstream Mu-Silicium (2026-11-06)
+
+`uefi-odin` carries three files the Mu-Silicium layout puts outside the board package. Both variants
+of that question are now measured against `Project-Silicium/Mu-Silicium` as it stands today:
+
+| File | Upstream | What this port uses | Consequence |
+| --- | --- | --- | --- |
+| `BootShim/BootShim.S` | sha256 `0f412999b77f8daa884d0a26b3875306b1387c9e40cd599caadb060c252075a4` | `e3c053fe31bda28780c048b7144cdd407576234bd344bcc2f405f6a985aeb552` (from `UniXNU/uefi-sheng@66421cb7…`), **different** | the fork's shim is the stricter one: it walks the FD range with `dc cvac`, then `ic iallu` with `dsb sy`/`isb` before `br x5`, and it reports the ARM64 header's Image Size as `FD_SIZE + (_Payload - _Head)` rather than `FD_SIZE` alone. Odin keeps the fork's copy, because that is the shim a SM8xxx board actually boots with, so a real checkout must be overwritten with it, not taken as-is |
+| `Resources/Scripts/mkbootimg.py` | sha256 `55037fd1a6d6cd861add76c2083d5d4321373bf714acae3f6a40deb004c27d47` | the same value, **identical bytes** | the vendored copy is a no-op against upstream, which is the cheapest confirmation that the packer this board's `[boot_image]` keys are written for is the packer the checkout ships |
+| `Resources/Configs/odin.toml` | upstream has no `odin.toml`; its `venus.toml` reads `base = 0x9FD00000`, `size = 0x200000`, `kernel_compression = "gzip"`, `append_dtb = true`, `header_version = 1` | odin's own file, derived from this board's `MemoryMapLib` rows (`FD Reserved 0x9FC00000/0x100000`, `UEFI FD 0x9FD00000/0x200000`) | the values agree with the sibling SM8350 board's, and that is a cross-check rather than a copy: they were taken from odin's own map first. It also corrects the earlier note in this file that said venus's config "is the shape only, not its values" |
+
 ## Still required, and why nothing was invented for them
 
 
