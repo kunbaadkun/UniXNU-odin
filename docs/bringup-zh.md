@@ -111,7 +111,7 @@ XBL 通过设备树传出，`MemTotal` 是内核扣除保留区后的值，不�
 | 输入 | 来源 | 放置位置 |
 | --- | --- | --- |
 | `Binaries/odin/QcomPkg/Drivers/*.inf` | 本机 `xbl_a` 内的 EDK II 卷提取（94 个模块，GUID 沿用厂商） | 固件检出目录内 |
-| `odin/DSDT.aml` + `Decompiled/DSDT.dsl` | `adb pull /sys/firmware/acpi/tables/DSDT`，或解 FV | `uefi-odin/ACPI/Platforms/Xiaomi/odin/`（仅本地） |
+| `odin/DSDT.aml` + `Decompiled/DSDT.dsl` | 本机不产 ACPI 表：`/sys/firmware/acpi/tables` 不存在，`xbl_a` 里零个 ACPI 签名；由 `facts/odin-fdt.dts` 撰写 | `uefi-odin/ACPI/Platforms/Xiaomi/odin/` |
 | `RawFiles/Panel_K8_42_02_0a_amoled_dsc_cmd.xml` | 同上卷内的 freeform 文件，GUID `6FF4EF1B-…` | `Binaries/odin/RawFiles/` |
 | `RawFiles/{uefipil,QcomChargerCfg,SecParti}.cfg`、`BATTERY.PROVISION` | 同上卷内的 freeform 文件 | `Binaries/odin/RawFiles/` |
 | 零售固件包 URL 与哈希 | 官方发布页 | `board.toml [firmware.image]` |

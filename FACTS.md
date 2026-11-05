@@ -619,7 +619,13 @@ other, a single-line copy in the ELF's data area, carries slice height 40, profi
 - **TLMM base for the pin programming**: node `0xf000000` versus the sibling firmware's GPIO device at
   `0xf100000` (see the ACPI cross-check). Re-read `pinctrl-lahaina.c`'s register base against that
   distinction, or settle it from odin's own dumped DSDT, before `tb_pin_ctl()` is used on hardware.
-- **`odin/DSDT.aml`**: dumped from this unit's firmware, never copied from venus.
+- **`odin/DSDT.aml`**: this unit cannot supply it by dumping. Android boots this board from the
+  device tree (`androidboot.dtbo_idx=26`, `dtb_idx=0`), `/sys/firmware/acpi/tables` does not exist
+  even under root adb, and a byte search of `facts/xbl_a.img` finds zero occurrences of `DSDT`,
+  `APIC`, `FACP`, `GTDT`, `IORT`, `MCFG`, `PPTT` or `DBG2`. There is no GPT partition named `sdt`,
+  `acpi` or `toolsfv` either. The table therefore has to be authored for odin from its own applied
+  device tree, on top of the published `DSDT_Minimal.asl`; copying venus's would describe devices
+  this board does not have.
 - ~~Vendor DXE drivers and the panel XML set~~ closed by the 2026-11-06 XBL read: `scripts/import-odin-uefi.py`
   now generates `Binaries/odin` - 94 AArch64 modules plus 51 raw files, including this board's
   `Panel_K8_42_02_0a_amoled_dsc_cmd.xml` - from the volume inside `xbl_a`, with the stock GUIDs.

@@ -112,7 +112,7 @@ sh package/run-tests.sh
 
 | 缺口 | 只来自设备的原因 | 获取方式 |
 | --- | --- | --- |
-| `DSDT.aml` | 厂商固件产物 | `adb pull /sys/firmware/acpi/tables/DSDT` 或解 FV |
+| `DSDT.aml` | 本机固件根本不产 ACPI 表（无 `/sys/firmware/acpi/tables`，`xbl_a` 内零个 ACPI 签名） | 由本机 `facts/odin-fdt.dts` 依 `DSDT_Minimal.asl` 撰写 |
 | Mu-Silicium 检出树输入 | `[uefi_fd]` 基址/大小、BootShim、mkbootimg 属于固件树不是板级包 | 在 `uefi-odin` 外铺 Mu 树，补 `Resources/Configs/odin.toml` |
 | `.ftb` | 只存在供应商 `firmware` 分区 | 刷写路径运行时读取 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
