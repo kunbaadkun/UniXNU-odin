@@ -341,6 +341,9 @@ DiskIo/Partition/UFSDxe/Fat 之后，所以「文件存在」本身就说明存�
 | `t1 tick … t2 tick …` | 固件在第 N 秒还活着，行里的计数说明当时存在哪些子系统 |
 | `EndOfDxe` / `ReadyToBoot` / `BeforeExitBootServices` | 三个里程碑按序出现，缺口在哪就停在下一阶段 |
 
+带这个驱动的固件还有一条行为保证：40 秒内没有走到 `ReadyToBoot`，它就再刷一次日志并**自己冷复位**，
+所以无人值守的轮次不会把手机留在一个既读不到、也唤不醒的画面上。
+
 注意 EFI 变量这条路在本机不落盘：厂商 BDS 自己打印 `INFO: UEFI NV tables are enabled as VOLATILE!`，
 刷完一次启动后 `uefivarstore`（`sde60`）仍只有原有 14 个变量——文件是唯一可靠的仪器。
 
