@@ -3,7 +3,7 @@
 # Downstream codename is "odin" (not huanxian): MiCode/Xiaomi_Kernel_OpenSource README lists
 # "odin-r-oss | MIX 4 | Android R | LA.UM.9.14.r1-16700-LAHAINA.0".
 # Hardware facts and citations: FACTS.md. SoC feed: feeds.toml -> UniXNU-sm8350-common.
-# UEFI firmware: ../uefi-odin (Platforms/Xiaomi/odinPkg), not yet created.
+# UEFI firmware: ../uefi-odin (Platforms/Xiaomi/odinPkg).
 #
 # First OS target is ipados-17.7.11-21H461: the only profile whose components declare support,
 # and the profile the existing SM8350 port (haydn) runs.
@@ -91,3 +91,12 @@ unique_chip_id = "required"
 # (docs/guide/userdata.md step 3). It is read from the image on macOS, not from the device, so it
 # is obtainable now; until it is, the ADT cannot publish /chosen/root-matching.
 # root_match_volume_uuid = "REQUIRED_ROOT_VOLUME_UUID"
+
+# /chosen has to carry a 48-byte boot-manifest-hash: launchd's first mount phase runs
+# `mount -P 1`, and without that property it exits 66 ("failed to get boot-manifest-hash") - the
+# sibling SM7475 port reached exactly that stop and named the same fix. The bytes are the SHA-384
+# of "OdinBringup.BootSet.v1\0": an opaque bring-up identity so the boot can be advanced past a
+# wall that is about the property's presence, not a device attestation. The real path is
+# CONFIG_XNU_OWNER_BOOT_MANIFEST with the verified-root bundle, which replaces this value.
+[adt.chosen.bytes]
+boot-manifest-hash = "97fcf2ec1afa85be3bcba20cdc84f6a07856a9060c9820db830fa6478da2b96317dfffea6629864683cc2fbfeedc4a73"

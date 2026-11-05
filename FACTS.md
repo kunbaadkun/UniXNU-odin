@@ -530,6 +530,21 @@ cc -std=c11 -Wall -Wextra -Werror -I package -o /tmp/gpub-tests package/OdinGpuP
 gpu-power-board: all checks passed   # thirteen suites: sh package/run-tests.sh
 ```
 
+## Wi-Fi's open question closed, and a device the port had not listed
+
+The record carried "wil6210 enabled under a disabled PCIe root (contradiction noted, unresolved)".
+The two files say it plainly once they are read against each other: the family overlay enables the
+WiGig device (`xiaomi-sm8350-common.dtsi:204-206`, with `qcom,wireless-fw-name = "idt9412.bin"` - a
+WiGig image - on the node just above), and the odin overlay disables the root port it hangs off
+(`odin-sm8350.dtsi:708-714`, `&pcie1` and `&pcie1_msi` both `disabled`). It is not a contradiction
+but a family file serving two SKUs: on this unit the WiGig node is dead, and the WLAN that matters
+is the QCA6490 on `pcie0`.
+
+Same read, new finding: **`&qupv3_se2_spi` is enabled on odin** with `ir-spi@0`, compatible
+`ir-spi-led`, `spi-max-frequency = <19200000>` (`odin-sm8350.dtsi:716-725`). A consumer-IR receiver
+owns serial engine 2 and its pin group, so SE2 is not free for anything this port wants to add, and
+the touch engine's placement on SE11 is a deliberate non-collision rather than luck.
+
 
 ## Still required, and why nothing was invented for them
 

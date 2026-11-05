@@ -1,47 +1,124 @@
 # UniXNU-odin
 
-Device repository for the **Xiaomi Mi MIX 4** (`odin`, Qualcomm SM8350 / Snapdragon 888+)
-targeting `ipados-17.7.11-21H461` through UniXNU.
+小米 MIX 4（`odin`，SM8350-AC / 骁龙 888+）的 UniXNU 设备仓库，首个系统目标 `ipados-17.7.11-21H461`（arm64e）。
 
-Read [FACTS.md](FACTS.md) first: it is the step-1 hardware inventory, the list of inputs that
-still need the board, and the shared-support gap analysis for SM8350.
-
-## Current state
-
-| Step | Status |
+| 文档 | 内容 |
 | --- | --- |
-| 1 Collect device inputs | Skeleton complete; on-device extraction pending (`facts/` empty) |
-| 2 Choose shared support | `UniXNU-sm8350-common` created by this port; commit not pinned |
-| 3 Create device repository | Scaffolded from the template, `REQUIRED_` inputs open, `board.example` still true |
-| 4 Resolve and inspect | Not run against a pinned SoC commit yet |
-| 5 Hardware description and firmware | `uefi-odin` not created |
-| 6 Driver adaptation | Blocked on four SM8350 components (GPU, GPU platform ops, UFS, input/Wi-Fi) |
-| 7 Build and boot | Blocked on steps 4-6 |
-| 8 Complete and publish | Blocked |
+| [docs/bringup-zh.md](docs/bringup-zh.md) | 实机准备、无人值守采集、首启与回滚 |
+| [FACTS.md](FACTS.md) | 硬件事实、引用来源、推导与仍未取回的输入 |
+| [porting.toml](porting.toml) | 13 个结构化移植领域与证据 |
+| [board.toml](board.toml) | 板级身份、组件、内核与 ADT 配置 |
 
-The component catalog ships SM8550/`sheng` implementations for GPU (`Adreno740`,
-`Sm8550Platform`), storage (`ShengUfs`), touch (`ShengNovatekTouch`) and Wi-Fi
-(`Ath12kWifi`). None covers SM8350 hardware, so those four are port work rather than
-selection choices. See FACTS.md for the full table.
+## 开机链路
 
-## Out of scope for the first milestone
+| # | 阶段 | 产物 | 状态 | 位置 |
+| --- | --- | --- | --- | --- |
+| 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 采集脚本就绪，待 odin 上机 | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
+| 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
+| 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
+| 3 | 依赖解析 | `unixnu.lock` 10 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` | 未编译：缺 `Binaries/odin`、`DSDT.aml`、面板 XML | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
+| 6 | 根文件系统 | `userdata-root.img` | 未构建：缺几何与根卷 UUID | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `fastboot boot boot.img` | 未开始 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
-Cellular modem, camera pipeline, under-display fingerprint, NFC and 120 W charging.
+## 子系统进度
 
-## Build
+状态口径：`源码` 已写、`主机` 主机测试通过、`设备` 实机验证通过。
 
-Once the SoC commit is pinned and the firmware repository exists:
+| 子系统 | 实现 | 主机 | 设备 | 主要缺口 |
+| --- | --- | --- | --- | --- |
+| UFS 传输层 | `OdinUfsTransport.c` | 通过 | 未验证 | 实机 UTRD/门铃时序 |
+| UFS SMMU 接管 | `OdinUfsSmmu.c` | 通过 | 未验证 | 需要 SM8350 组件承载（任务 15） |
+| UFS 内核组件 | 未开始 | — | — | `ShengUfs` 是 SM8550 专用，需 fork |
+| GCC 时钟 | `OdinClocks.c` | 通过 | 未验证 | 分支族已确认，缺上机读数 |
+| 电源轨 | `OdinPowerBoard.c` | 通过 | 未验证 | PMIC 写入路径（RPMh/SPMI）未实现 |
+| 面板上下电 | `OdinPowerBoard.c` | 通过 | 未验证 | k8 供电序列已转录 |
+| DSI 背光 | `OdinDisplayBacklight.c` | 通过 | 未验证 | DCS 写通道在固件侧 |
+| 触摸 SPI 总线 | `OdinTouchBus.c` | 通过 | 未验证 | GENI SE11 实机握手 |
+| FocalTech 协议 | `FtsProtocol.c` | 通过 | 未验证 | 实际 IC 型号与 `.ftb` 固件 |
+| 触摸管线/上报 | `OdinTouchPipeline.c`、`OdinTouchReport.c` | 通过 | 未验证 | 屏幕方向需实测 |
+| GPU PM4 构造 | `OdinGpuPm4.c` | 通过 | 未验证 | 真实 ringbuffer 提交 |
+| GPU 电源与时钟 | `OdinGpuPowerBoard.c` | 通过 | 未验证 | GDSC 切换后实测读数 |
+| GPU GMU 启动 | 未开始 | — | — | 任务 13：`a6xx_gmu.c` 序列 |
+| 固件 ACPI | `uefi-odin/ACPI` | 清单完成 | — | `odin/DSDT.aml` 只能从本机取 |
+| 网络 | 未开始 | — | — | QCA6490 走 PCIe0；组件不存在 |
+| 音频 | 未开始 | — | — | 不在首启里程碑 |
+| CPU / SMP | 8 核补丁 | 干跑通过 | 未验证 | 实机接入次核 |
+
+## 主机测试
 
 ```sh
-scripts/package.sh --check --os 17
-scripts/package.sh --os 17 --uefi ../uefi-odin
+sh package/run-tests.sh
 ```
 
-From the main UniXNU checkout, the record check is:
+| 套件 | 固定的事实 |
+| --- | --- |
+| `board-facts` | UFS/ICE/HWKM/PHY 地址、lane、流 ID、IRQ、布局与门控 |
+| `touch-bus` | GENI SE11 的 FIFO/DMA 计数与引脚控制 |
+| `fts-protocol` | 逐字节命令帧、ready 事件整字节比较、错误传播 |
+| `clocks` | GCC 分支族与 GPU 源时钟投票位 |
+| `reservations` | 保留区表与 splash 区间 |
+| `touch-report` | 报文到面板坐标，10 指上限与掌压过滤 |
+| `touch-pipeline` | 上电顺序、`A0` 扫描模式、批量事件与重初始化 |
+| `display-bl` | 0x51 两字节序、反相 DBV、首帧延迟、范围检查 |
+| `gpu-pm4` | type-3/4/7 编码、保护模式配对、ME_INIT 长度 |
+| `power-board` | 8 条电源轨、父轨约束、面板 k8 序列 |
+| `gpu-power` | 分阶段上电、投票位、GDSC 状态判定 |
+| `ufs-transport` | UTRD 字段、响应头、adopt 顺序、失败隔离 |
+| `ufs-smmu` | SMR/S2CR/CBAR 规划、接管复位、拒绝路径 |
 
-```sh
-python3 scripts/porting-record.py check --device ../UniXNU-odin
-```
+## 闸门
 
-Follow [Port a device](https://unixnu.com/porting/) in order; this repository is not a
-shortcut past any of its steps.
+| 闸门 | 当前值 | 解除条件 | 位置 |
+| --- | --- | --- | --- |
+| `example` | `true` | 实机首启有设备证据 | `board.toml [board]` |
+| `unique_chip_id` | `required` | 每次构建用 `--unique-chip-id` 传入，不入库 | `board.toml [payload.adt]` |
+| `root_match_volume_uuid` | 未设 | 从所选 IPSW 读出 | `board.toml [payload.adt]` |
+| `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
+| `CONFIG_XNU_NATIVE_UFS` | 未设 | SM8350 UFS 组件可编译 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | A660 驱动组件可编译 | `configs/odin_defconfig` |
+| `[userdata]` 几何 | 注释状态 | 设备 GPT 实测 | `board.toml` |
+
+运行期门控（任一不满足即拒绝，不会带病继续）：
+
+| 门控 | 作用 |
+| --- | --- |
+| `ub_transport_ready()` | UFS 控制器时钟分支允许传输 |
+| `ub_geometry_ready()` | UFS 几何已由板级常量填充 |
+| `ub_windows_open()` | SMMU 窗口可用 |
+| `opb_enable()` | 子轨必须等待 `pm8350_s12` 父轨 |
+| `otp_start()` | 控制器未完成 bring-up 时拒绝扫描 |
+| `ogp_branch_on()` | GPU 上电按 AHB→CX→GX→GPU→SMMU 顺序 |
+
+## 缺口
+
+| 缺口 | 只来自设备的原因 | 获取方式 |
+| --- | --- | --- |
+| userdata 几何 | 每台机器的 GPT 不同 | `scripts/collect-device-inputs.sh` |
+| 根卷 UUID | 只属于所选 IPSW 的 OS 卷 | `diskutil apfs list` |
+| DRAM 容量 | XBL 按 SKU 填写 | `dt-memory.txt`、`/proc/iomem` |
+| `DSDT.aml` | 厂商固件产物 | `adb pull /sys/firmware/acpi/tables/DSDT` 或解 FV |
+| `Binaries/odin` | 厂商 UEFI 驱动，禁止再分发 | 本机固件提取 |
+| 面板 XML | 供应商面板描述 | 按已验证时序生成 |
+| `.ftb` | 只存在供应商 `firmware` 分区 | 刷写路径运行时读取 |
+| 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
+| Wi-Fi 料号 | 需要 dmesg 实际绑定 | `facts/dmesg.txt` 中的 `qca6490` |
+| 零售固件 URL/哈希 | 官方发布页 | 写入 `board.toml [firmware.image]` |
+
+## 构建与检查
+
+| 目的 | 命令 | 期望 |
+| --- | --- | --- |
+| 主机测试 | `sh package/run-tests.sh` | 13 行 `all checks passed` |
+| 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
+| 结构预检 | 临时副本中 `example=false` 后 `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches` |
+| 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
+| 完整打包 | `scripts/package.sh --os 17 --uefi ../uefi-odin` | 被 `example = true` 拒绝，直到首启有证据 |
+
+主机 `python3` 为 3.9 时没有 `tomllib`，用 `/opt/homebrew/bin/python3.13` 或按
+[docs/bringup-zh.md](docs/bringup-zh.md) 建立 PATH 替身。
+
+## 范围外（首启里程碑）
+
+蜂窝基带、相机、屏下指纹、NFC、120 W 充电。
