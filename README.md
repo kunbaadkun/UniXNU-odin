@@ -17,7 +17,7 @@
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` | 板级输入齐全（`Binaries/odin` 94 模块、`odin.toml`、BootShim、mkbootimg，预检四条全绿），未编译：缺 `DSDT.aml` 与 Mu 树本体 | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` | 板级输入齐全（`Binaries/odin` 94 模块、`odin.toml`、BootShim、mkbootimg、`DSDT.aml` 撰写并逐描述符核对），预检五条全绿；未编译：只差把 Mu 树铺在 `odinPkg` 外围 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：等内核与固件产物 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `fastboot boot boot.img` | 未开始 | [docs/bringup-zh.md](docs/bringup-zh.md) |
@@ -112,8 +112,7 @@ sh package/run-tests.sh
 
 | 缺口 | 只来自设备的原因 | 获取方式 |
 | --- | --- | --- |
-| `DSDT.aml` | 本机固件根本不产 ACPI 表（无 `/sys/firmware/acpi/tables`，`xbl_a` 内零个 ACPI 签名） | 由本机 `facts/odin-fdt.dts` 依 `DSDT_Minimal.asl` 撰写 |
-| Mu-Silicium 树本体 | 板级仓库只放 odin 的差异：`odin.toml`、BootShim、mkbootimg、子模块与 package 路径都已补齐 | 把 Mu 检出铺在 `uefi-odin/Platforms/Xiaomi/odinPkg` 外围，再 `--uefi ../uefi-odin` 构建 |
+| Mu-Silicium 树本体 | 板级仓库只放 odin 的差异：`odin.toml`、BootShim、mkbootimg、`DSDT.asl/.aml`、子模块与 package 路径都已补齐 | 把 Mu 检出铺在 `uefi-odin/Platforms/Xiaomi/odinPkg` 外围，再 `--uefi ../uefi-odin` 构建 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
@@ -128,7 +127,8 @@ sh package/run-tests.sh
 | 结构预检 | 临时副本中 `example=false` 后 `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches` |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
 | UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
-| 板级预检（`[firmware] preflight` 四条） | `UNIXNU_UEFI=../uefi-odin python3 scripts/download-odin-firmware.py && python3 scripts/extract-odin-firmware.py --delete-archive && python3 scripts/import-odin-uefi.py && python3 scripts/check-odin-firmware.py` | 四条都退出 0，末行 `check-odin-firmware: all checks passed`；未钉住归档时前两条如实报告走本机 dump |
+| 板级预检（`[firmware] preflight` 五条） | `UNIXNU_UEFI=../uefi-odin python3 scripts/download-odin-firmware.py && python3 scripts/extract-odin-firmware.py --delete-archive && python3 scripts/import-odin-uefi.py && python3 scripts/check-odin-firmware.py && python3 scripts/check-odin-dsdt.py --require` | 五条都退出 0，末行 `check-odin-dsdt: 16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified`；未钉住归档时前两条如实报告走本机 dump |
+| DSDT 复核（单独跑） | `python3 scripts/check-odin-dsdt.py` | 无 acpica 或无 `facts/` 时打印 `skipped` 并退出 0；有则重编译、对照设备树、验证 round trip |
 | 完整打包 | `scripts/package.sh --os 17 --uefi ../uefi-odin` | 被 `example = true` 拒绝，直到首启有证据 |
 
 主机 `python3` 为 3.9 时没有 `tomllib`，用 `/opt/homebrew/bin/python3.13` 或按

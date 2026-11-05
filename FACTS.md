@@ -677,6 +677,34 @@ One host constraint the build inherits: every one of these scripts, and UniXNU's
 needs `python3` ≥ 3.11 for `tomllib`. This Mac resolves plain `python3` to Apple's 3.9 build, so the
 build has to run with a `python3` that points at `/opt/homebrew/bin/python3.13` first in `PATH`.
 
+## The authored DSDT, and the two errors its checker found (2026-11-06)
+
+`odin/DSDT.aml` cannot be dumped (measured above), so `uefi-odin/ACPI/Platforms/Xiaomi/odin/DSDT.asl`
+was written from this unit's applied device tree and compiled with `iasl -sa`. `scripts/check-odin-dsdt.py`
+is the part that makes it a fact rather than a guess: it recompiles the source, refuses a committed
+`.aml` that differs by a byte, decompiles and recompiles again to prove the round trip, and rejects
+any register window or interrupt that `facts/odin-fdt.dts` does not state.
+
+| Check | Result |
+| --- | --- |
+| `iasl -sa DSDT.asl` | 0 Errors, 0 Warnings, 1189 bytes |
+| devices | 16: 8 `ACPI0007` CPUs (the tree declares exactly 8 `device_type = "cpu"` nodes) plus UFS0, MMU0, MMU1, UARD, URS0, URS1, GPU0, GIO0 |
+| windows and interrupts | 18 memory windows and 5 interrupts, every one matched to a node's `reg`/`interrupts` tuple, with the single documented exception below |
+| decompile and recompile | reproduces the same bytes |
+| first draft | **failed twice on the SPI-to-ACPI conversion**: `0x164` was written as `0x194` (correct `0x184`) and `0xd0` as `0x100` (correct `0xf0`). The rule is SPI plus the 32 interrupt offset, which UFS confirms independently: tree `0x109` gives `0x129`, and the published MTP table carries `0x00000129` for the same controller |
+| the one exception | `GIO0` at `0x0F100000/0x00300000`. The tree names the node `pinctrl@f000000` with `reg = <0xf000000 0x1000000>`; the pin registers begin at the vendor driver's `REG_BASE` `0x100000` inside it, and both published SM8350 tables declare exactly that pin block. Node view and pin view, one block |
+
+Two more claims the tree corrected while drafting, both recorded in the table's own comments:
+
+| Claim | What this unit's tree says |
+| --- | --- |
+| the first GENI wrapper sits at `0x0a600000` (as the published tables state) | `0xa600000` is the DWC3 controller (`androidboot.usbcontroller=a600000.dwc3`); `qupv3_0_geni_se@9c0000` is the wrapper's own window and its engines live at `0x980000..0x99c000`, so the table declares `0x9c0000/0x2000` and the console engine separately |
+| the GPU clock controller is inside the graphics device | `qcom,kgsl-3d0` claims `isense_cntl` `0x3d8b000/0x2000` and `rscc` `0x3de0000/0x10000`; `0x3d90000/0x9000` belongs to a separate node, `clock_gpucc: qcom,gpucc@3d90000`. The clock controller is deliberately not declared at all, because this board has no ACPI driver for it and the votes go in from `package/OdinGpuPower.c` |
+
+`check-odin-dsdt.py --require` is the fifth entry of `[firmware] preflight`; run without `--require`
+it prints `skipped` and exits 0 on a machine that has neither acpica nor `facts/`, because the
+committed `.aml` builds regardless.
+
 ## Still required, and why nothing was invented for them
 
 
@@ -697,18 +725,20 @@ build has to run with a `python3` that points at `/opt/homebrew/bin/python3.13` 
 - **TLMM base for the pin programming**: node `0xf000000` versus the sibling firmware's GPIO device at
   `0xf100000` (see the ACPI cross-check). Re-read `pinctrl-lahaina.c`'s register base against that
   distinction, or settle it from odin's own dumped DSDT, before `tb_pin_ctl()` is used on hardware.
-- **`odin/DSDT.aml`**: this unit cannot supply it by dumping. Android boots this board from the
-  device tree (`androidboot.dtbo_idx=26`, `dtb_idx=0`), `/sys/firmware/acpi/tables` does not exist
-  even under root adb, and a byte search of `facts/xbl_a.img` finds zero occurrences of `DSDT`,
-  `APIC`, `FACP`, `GTDT`, `IORT`, `MCFG`, `PPTT` or `DBG2`. There is no GPT partition named `sdt`,
-  `acpi` or `toolsfv` either. The table therefore has to be authored for odin from its own applied
-  device tree, on top of the published `DSDT_Minimal.asl`; copying venus's would describe devices
-  this board does not have.
+- ~~`odin/DSDT.aml`~~ closed on 2026-11-06 by authoring it, because this unit cannot supply it by
+  dumping: Android boots the board from the device tree (`androidboot.dtbo_idx=26`, `dtb_idx=0`),
+  `/sys/firmware/acpi/tables` does not exist even under root adb, and a byte search of
+  `facts/xbl_a.img` finds zero occurrences of `DSDT`, `APIC`, `FACP`, `GTDT`, `IORT`, `MCFG`, `PPTT`
+  or `DBG2`; the GPT has no `sdt`, `acpi` or `toolsfv` partition either. The table was therefore
+  written from this unit's own applied device tree and cross-checked descriptor by descriptor
+  against it (see the section above), on the published `DSDT_Minimal.asl` shape for the CPU block.
+  Nothing was copied from venus, which would have described devices this board does not have.
 - ~~Vendor DXE drivers and the panel XML set~~ closed by the 2026-11-06 XBL read: `scripts/import-odin-uefi.py`
   now generates `Binaries/odin` - 94 AArch64 modules plus 51 raw files, including this board's
   `Panel_K8_42_02_0a_amoled_dsc_cmd.xml` - from the volume inside `xbl_a`, with the stock GUIDs.
   The bytes stay outside Git; the FDF entries in `uefi-odin` were rewritten to point at them.
-  What is still missing on the firmware side is only the ACPI table `odin/DSDT.aml`.
+  The firmware side then needed only the ACPI table, which is covered by the authored-DSDT section
+  below, so what remains before a build is a Mu-Silicium checkout placed around `odinPkg`.
 - ~~Mu-Silicium checkout inputs~~ closed on the board side by the 2026-11-06 work above: `uefi-odin`
   now carries `BootShim/BootShim.S`, `Resources/Configs/odin.toml` (`base = 0x9FD00000`,
   `size = 0x00200000`, `header_version = 1`) and `Resources/Scripts/mkbootimg.py`, and `board.toml`

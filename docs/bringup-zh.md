@@ -129,7 +129,7 @@ XBL 通过设备树传出，`MemTotal` 是内核扣除保留区后的值，不�
 | 输入 | 来源 | 放置位置 |
 | --- | --- | --- |
 | `Binaries/odin/QcomPkg/Drivers/*.inf` | 本机 `xbl_a` 内的 EDK II 卷提取（94 个模块，GUID 沿用厂商） | 固件检出目录内 |
-| `odin/DSDT.aml` + `Decompiled/DSDT.dsl` | 本机不产 ACPI 表：`/sys/firmware/acpi/tables` 不存在，`xbl_a` 里零个 ACPI 签名；由 `facts/odin-fdt.dts` 撰写 | `uefi-odin/ACPI/Platforms/Xiaomi/odin/` |
+| `odin/DSDT.aml` | 本机不产 ACPI 表（`/sys/firmware/acpi/tables` 不存在，`xbl_a` 内零个 ACPI 签名）；由 `facts/odin-fdt.dts` 撰写 | 已在 `uefi-odin/ACPI/Platforms/Xiaomi/odin/`（`.asl` + 编译产物），由 `scripts/check-odin-dsdt.py` 逐项核对 |
 | `RawFiles/Panel_K8_42_02_0a_amoled_dsc_cmd.xml` | 同上卷内的 freeform 文件，GUID `6FF4EF1B-…` | `Binaries/odin/RawFiles/` |
 | `RawFiles/{uefipil,QcomChargerCfg,SecParti}.cfg`、`BATTERY.PROVISION` | 同上卷内的 freeform 文件 | `Binaries/odin/RawFiles/` |
 | 零售固件包 URL 与 MD5 | 官方发布页（MIX 4 只发中国区 `CNXM` 包，官方只列 MD5） | `board.toml [firmware.image]`；未钉住前两条预检脚本会如实说明走本机 dump |
@@ -170,7 +170,8 @@ export PATH="$TMPDIR/pybin:$PATH"
 UNIXNU_UEFI=../uefi-odin UNIXNU_DEVICE=$PWD python3 scripts/download-odin-firmware.py && \
 UNIXNU_UEFI=../uefi-odin python3 scripts/extract-odin-firmware.py --delete-archive && \
 UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py && \
-UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-firmware.py
+UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-firmware.py && \
+UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-dsdt.py --require
 ```
 
 | 脚本 | 钉住 `[firmware.image]` 时 | 现在（未钉住） |
@@ -179,6 +180,7 @@ UNIXNU_UEFI=../uefi-odin python3 scripts/check-odin-firmware.py
 | `extract-odin-firmware.py` | 流式解 tar，只留 `xbl*/uefi*/abl/aop*/devcfg/hyp/tz/dtbo/boot/vendor_boot/init_boot` 与小的 `flash_all`/`md5sum.xml`/`partition.xml`，写 `porting-inputs.json`，`--delete-archive` 删归档 | 同上跳过 |
 | `import-odin-uefi.py` | 从归档里的 `xbl.elf` 取卷 | 从 `facts/xbl_a.img` 取卷，94 模块 + 51 raw 文件 |
 | `check-odin-firmware.py` | 校验 vendor 输入、`odin.toml` 与内存图一致、`DXE.inc`/`APRIORI.inc` 全部可解析、拒收该放别处的 raw 配置 | `check-odin-firmware: all checks passed` |
+| `check-odin-dsdt.py --require` | 重编译 `DSDT.asl`、比对入库的 `DSDT.aml`、把每个寄存器窗口和中断对着 `facts/odin-fdt.dts` 校一遍，再做 decompile/recompile round trip | `16 devices (8 CPUs, 8 peripherals), 18 register windows and 5 interrupts verified` |
 
 已完成解包的机器上前两条自己跳过：`porting-inputs.json` 记着归档已删除、来源 URL 与钉住的
 SHA-256 一致。缺输入时它们报错退出，不会假装校验过归档。

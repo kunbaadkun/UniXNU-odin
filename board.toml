@@ -36,15 +36,16 @@ source = "device:dts/odin.dts"
 include_dirs = ["soc:dts"]
 
 [firmware]
-# The firmware step's four board scripts, in the order the porting guide lists them: fetch and verify
+# The firmware step's five board scripts, in the order the porting guide lists them: fetch and verify
 # the vendor archive, keep only the porting inputs, generate Binaries/odin from the UEFI volume inside
-# xbl_a, then check the vendor inputs and the memory map before EDK II runs.
+# xbl_a, check the vendor inputs and the memory map, then re-verify the authored DSDT against this
+# unit's own device tree. --require there means a build machine without the review inputs fails.
 # docs/porting/packaging.md describes the first two; with [firmware.image] still unset they report the
 # local route instead of pretending an archive was verified: this unit's read-only dump in facts/
 # already matches every full-length digest in proprietary-files.txt, so both scripts skip and exit 0.
 # Pin the official archive in [firmware.image] and the same two commands download, MD5/SHA-256 verify,
 # extract and delete it, and the skip paths stop applying.
-preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py"]
+preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require"]
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
 fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"

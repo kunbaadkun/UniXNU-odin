@@ -17,9 +17,12 @@ xbl_a.img|14ef0bd648b68f476a6cc4aed49453e5476c1375017da9e8d2940e03ef225264
 # Boot image, used to read the header version and to keep a rollback copy. Never written to.
 boot_a.img|e0c67f73
 
-# ACPI table for this board: not a file in the volume. Dump from the running firmware with the
-# ACPI table protocol, then decompile and rebuild; see uefi-odin/ACPI/README.md.
--odin/DSDT.aml|REQUIRED_FROM_DEVICE
+# ACPI table for this board: this unit ships none to dump, so the table is authored from its own
+# applied device tree and committed as source in the firmware repo
+# (uefi-odin/ACPI/Platforms/Xiaomi/odin/DSDT.asl plus the DSDT.aml compiled from it).
+# ../UniXNU-odin/scripts/check-odin-dsdt.py re-verifies every window and interrupt against
+# facts/odin-fdt.dts; the .ftb and .inf routes are unchanged.
+-odin/DSDT.aml|AUTHORED_IN_UEFI_REPO
 
 # Runtime firmware the OS drivers load, from the vendor partitions of the same build.
 -aop.mdt|REQUIRED_FROM_IMAGE
