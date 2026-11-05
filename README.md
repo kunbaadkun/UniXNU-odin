@@ -17,7 +17,7 @@
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@7fffe97` | 完成（v0.3.1：八核按本机 DT 分成 4×A55 / 3×A78 / 1×X1） | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，sha256 `4562fe59…`，165 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿 | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` | 已编译（2 MiB，165+4 个模块，`DSDT.aml` 落在 FVMAIN 内）；预检六条全绿；文档要求的 UniXNU/DarwinBoot 四件套已按 sheng 板位置接入（新增 `OdinBringupLog` 落 trace 到 logfs） | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `boot.img` 85,487,616 B（80 MiB payload + 定时 reset） | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下） | [docs/bringup-zh.md](docs/bringup-zh.md) |
@@ -123,8 +123,8 @@ sh package/run-tests.sh
 | `Gic-Spurious.patch` | 兄弟板把它放在自己的固件仓库 `Resources/MuPatches/`，Mu-Silicium 只带 Auth-Service/Boot-Manager/Timer/Usb-Bus 四个；公开仓库里也没搜到同名文件 | odin 有自己的副本后再填 `[firmware] patches`；现在置空，构建不再被不存在的文件卡住 |
 | 根文件系统与 `userdata` 写入 | 要 `--unique-chip-id`（平台种子，不入库），且 `[userdata]` 是绝对 LBA，写下去就改掉本机分区 | 见 [docs/bringup-zh.md](docs/bringup-zh.md) 的写入与回滚一节，先确认备份 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
-| 首启停在哪一段 | 刷进 `boot_a` 也照样是无任何画面就回到 fastboot：BDS 菜单、开机画面、panic screen（`--no-reset`，本该留在屏上）一个都没出现，说明停在这块板子第一次写帧缓冲之前——shim 或 SEC/PEI。而这台机器的观测口只有两个：面板，或主板触点上的 `qcom,qup_uart@98c000` | 有人看着面板跑一次，或把调试 UART 引到触点；在那之前不在主机侧猜原因 |
-| `uefivarstore`（sde60）里的 DarwinBoot 启动项 | 能区分「BDS 跑到但没找到系统」和「跳进去就没醒」，但读它要 root，这套 ROM 没有 `su` | 有 root 通道后读；或者用刷机前的 dump 思路离线看 |
+| 固件到 XNU 的那一段还没接上机 | 文档「Required integration」要求的六个模块里，本 FD 原先只有 DiskIo 与 Fat 两个：`UniXNU`（读 `unixnu.toml` 的启动菜单）、`UniXNUDxe`（登记启动项）、`UniXNURamDiskDxe`（把 boot image 的 ramdisk 发布成 BlockIo）与 `DarwinBoot`（Mach-O 加载器）一个都不在——整个 Mu-Silicium 检出里搜不到 darwinboot/macho 就是证据。所以 `loader = "firmware"` 之前是一句没有实现支撑的话 | 四件已按 sheng 板的位置接上并编译进 FD（FD 仍是 0x200000）；下一步是实机跑一次，读 `UNIXNU.TXT` 与 `DARWINBOOT: command line:` |
+| 设备目前需要人工恢复 | 用 `--panic-screen --no-reset` 跑 payload 那次之后，手机既不回 fastboot 也不出现在 USB 上，主机做任何事都没用 | 长按电源 10–15 秒强制重启 → `fastboot flash boot_a facts/boot_a.img` 还回机主系统；之后的无人值守轮次一律用 `entry_probe_reset_delay = 6` |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 

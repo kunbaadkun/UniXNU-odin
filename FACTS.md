@@ -841,6 +841,7 @@ does keep a host-readable firmware log - it was in `facts/` all along under the 
 
 ## The logfs channel, and the two DTB defects (2026-11-06, unit 11b5d7c3)
 
+
 The owner booted TWRP again, which restores the root route the paragraph above said was closed. That
 route produced the single most useful artifact this port has: `/dev/block/by-name/logfs` (`sda13`) is a
 MSDOS FAT volume holding `UefiLog0.txt` .. `UefiLog4.txt`, 65536 bytes each, **one boot per file**,
@@ -960,6 +961,47 @@ control to the firmware volume, and that adding the payload volume changes what 
 Neither is yet a claim about XNU running.
 
 
+
+## The required firmware integration was missing four modules (2026-11-06)
+
+`docs/porting/uefi-firmware` ("Required integration") lists six modules a board's firmware volume has
+to carry, and names the two library mappings it needs. Compared against `odin.dsc`, `odin.fdf`,
+`Include/APRIORI.inc` and `Include/DXE.inc`:
+
+| Module | In this FD before today | |
+| --- | --- | --- |
+| `MdeModulePkg/Universal/Disk/DiskIoDxe` | yes | |
+| `FatPkg/EnhancedFatDxe` (+ `PartitionDxe`, `EnglishDxe` collation) | yes | |
+| `UniXNUPkg/Application/UniXNU` - boot menu and configuration reader | **no** | the entry in `unixnu.toml` nobody could read |
+| `UniXNUPkg/Driver/UniXNUDxe` - firmware boot-option registration | **no** | which is also why a variable dump showed no ODIN entry |
+| `UniXNUPkg/Driver/UniXNURamDiskDxe` - publish the FDT initrd as Block Io | **no** | the payload volume was invisible: the boot image's ramdisk is never a UFS partition |
+| `DarwinBootPkg/Driver/DarwinBoot` - the XNU loader | **no** | no Mach-O reader existed at all |
+
+The last one was checked rather than assumed: a case-insensitive search for `darwinboot`, `macho` and
+`kernel.macho` across `Silicon/Silicium/SiliciumPkg`, `Platforms/Xiaomi/odinPkg`, `Common/Mu` and the
+whole checkout returns nothing, and the built `FVMAIN.Fv` had no such string either. So the board was
+running `loader = "firmware"` - the setting that says the firmware itself boots the Mach-O - with a
+firmware volume that could not. That is the reason the payload run could not have reached XNU, and the
+no-USB hold it left behind is consistent with a BDS that mounted a new FAT volume and found nothing in
+it it was allowed to start.
+
+The fix is the documented one, placed the way the proven board places it. `UniXNU/uefi-sheng` was
+cloned to `@main` and read: `sheng.dsc:112-123` lists the same four INFs under `[Components]` plus
+`UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf` and `FdtLib|MdePkg/...BaseFdtLib.inf` under
+`[LibraryClasses]`, its `Include/DXE.inc:47-50` puts `UniXNURamDiskDxe` and `DarwinBoot` **before**
+`DiskIoDxe`/`PartitionDxe`/`Fat` with the comment that a driver loaded off a volume is refused by this
+build's image verification - so DarwinBoot has to be compiled in - and `sheng.fdf:95-97` carries the
+application and the registrar next to the SMBIOS tables. `odin.dsc`, `odin.fdf` and `APRIORI.inc` now
+mirror exactly that; `HobLib` and `FdtLib` needed no new mapping because `SiliciumPkg.dsc.inc:184,322`
+already provides them, which is also why sheng's board DSC only adds `UniXNULib`.
+
+Build after the change: four new modules compiled (`UniXNUPkg/Application/UniXNU`,
+`UniXNUPkg/Driver/UniXNUDxe`, `UniXNUPkg/Driver/UniXNURamDiskDxe`, `DarwinBootPkg/Driver/DarwinBoot`),
+`FVMAIN.Fv` now contains `unixnu.toml %a`, and the FD is still exactly `0x200000` bytes - the size
+`[uefi_fd]` asserts and `bootimg` checks. Repacked: payload boot.img 85,524,480 bytes, FD-only
+1,638,400 bytes. **Neither has been booted yet**: the unit is still in the held state recorded above,
+and it needs a power-key hold before the next measurement. Nothing here claims an XNU handoff until the
+trace file or a `DARWINBOOT: command line:` observation says so.
 
 ## Still required, and why nothing was invented for them
 
