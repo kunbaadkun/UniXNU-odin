@@ -38,7 +38,10 @@ include_dirs = ["soc:dts"]
 [firmware]
 # Created by the firmware step: fetch the stock odin fastboot archive, extract inputs,
 # build the firmware DTB, check the memory map.
-# preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/check-odin-firmware.py"]
+# scripts/import-odin-uefi.py already generates Binaries/odin from the UEFI volume inside xbl_a.
+# It stays out of preflight until [firmware.image] pins the official archive, because right now its
+# only input is a read-only dump of this unit - a CI run could not satisfy it.
+# preflight = ["scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py"]
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
 fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
@@ -48,7 +51,11 @@ packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
 DEVICE_MODEL = "odin"
 
 # [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
-# Header version and OS version come from unpack_bootimg of the stock odin boot image.
+# This unit's own boot_a carries header_version 3 (the u32 at offset 40 of facts/boot_a.img,
+# sha256 e0c67f73...). Its kernel_addr, tags_addr and page_size words are zero or junk, which is
+# what header v3 does: the kernel, cmdline and page size live in vendor_boot, and the boot image
+# only carries the shim, the firmware volume and the DTB. So the base and offsets below come from
+# this port's own firmware layout, not from the stock header.
 
 # Storage geometry measured on this unit, 2026-11-05. /sys/class/block/sda33 reports start 23740416
 # and size 471015384 in 512-byte sectors; the UFS LUN uses 4096-byte logical blocks, so both divide

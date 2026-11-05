@@ -110,11 +110,26 @@ XBL 通过设备树传出，`MemTotal` 是内核扣除保留区后的值，不�
 
 | 输入 | 来源 | 放置位置 |
 | --- | --- | --- |
-| `Binaries/odin/QcomPkg/Drivers/*.inf` | 本机 stock UEFI/FV 提取 | 固件检出目录内 |
+| `Binaries/odin/QcomPkg/Drivers/*.inf` | 本机 `xbl_a` 内的 EDK II 卷提取（94 个模块，GUID 沿用厂商） | 固件检出目录内 |
 | `odin/DSDT.aml` + `Decompiled/DSDT.dsl` | `adb pull /sys/firmware/acpi/tables/DSDT`，或解 FV | `uefi-odin/ACPI/Platforms/Xiaomi/odin/`（仅本地） |
-| `RawFiles/Panel_k8_42_02_0a_dsc_*.xml` | 由供应商面板描述生成 | `Binaries/odin/RawFiles/` |
+| `RawFiles/Panel_K8_42_02_0a_amoled_dsc_cmd.xml` | 同上卷内的 freeform 文件，GUID `6FF4EF1B-…` | `Binaries/odin/RawFiles/` |
+| `RawFiles/{uefipil,QcomChargerCfg,SecParti}.cfg`、`BATTERY.PROVISION` | 同上卷内的 freeform 文件 | `Binaries/odin/RawFiles/` |
 | 零售固件包 URL 与哈希 | 官方发布页 | `board.toml [firmware.image]` |
 | `.ftb` 触摸固件 | 供应商 `firmware` 分区 | 只在刷写时读取，不入库 |
+
+UEFI 二进制的取法（只读，不写分区；`facts/` 已被 git 忽略）：
+
+```sh
+adb -s <serial> exec-out 'dd if=/dev/block/by-name/xbl_a bs=1048576 2>/dev/null' > facts/xbl_a.img
+shasum -a 256 facts/xbl_a.img   # 14ef0bd648b68f476a6cc4aed49453e5476c1375017da9e8d2940e03ef225264
+UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img
+# import: firmware volume at 0x93000, 2564096 bytes
+# import: 94 AArch64 modules; 51 raw files
+```
+
+卷切在 `xbl_a` 而不是 `abl_a`：后者只有 LZMA 压缩的 `LinuxLoader`，没有任何 DXE 驱动。
+`uefiplat.cfg`、`BDS_Menu.cfg`、`logo1.bmp` 虽然同在卷里，但不进 FDF——平台描述由
+`Library/ConfigurationMapLib` 提供，venus 也这样做。
 
 DSDT 的完整流程（含 `iasl -d` 与回编译校验）见 [uefi-odin/ACPI/README.md](https://github.com/qine233/uefi-odin/blob/main/ACPI/README.md)。
 

@@ -17,7 +17,7 @@
 | 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@e660225` | 完成 | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = true` 锁住 release） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
-| 4 | 固件 | `SILICIUM_UEFI.fd` | 未编译：缺 `Binaries/odin`、`DSDT.aml`、面板 XML | [uefi-odin](https://github.com/qine233/uefi-odin) |
+| 4 | 固件 | `SILICIUM_UEFI.fd` | 输入已提取（`Binaries/odin` 94 模块 + 本机面板 XML），未编译：缺 `DSDT.aml` 与 Mu 检出树输入 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `odin_defconfig` + 60 个补丁 | 预检通过到构建边界 | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：等内核与固件产物 | [docs/bringup-zh.md](docs/bringup-zh.md) |
 | 7 | 首启 | `fastboot boot boot.img` | 未开始 | [docs/bringup-zh.md](docs/bringup-zh.md) |
@@ -48,7 +48,7 @@
 
 ## 设备实测
 
-2026-11-05，本机 11b5d7c3；正式版 shell 被 SELinux 拦截，改用一次性 `fastboot boot` recovery 只读采集。
+2026-11-05 与 11-06，本机 11b5d7c3；正式版 shell 被 SELinux 拦截，改用一次性 `fastboot boot` recovery 只读采集，不写任何分区。
 
 | 项 | 实测值 | 用途 |
 | --- | --- | --- |
@@ -57,7 +57,9 @@
 | userdata | sda33，4K LBA 2967552..61844474（58876923 块） | `board.toml [userdata]` |
 | boot_a | sde12，192 MiB，sha256 `e0c67f73…` | 回滚备份 |
 | DRAM | 8 GB SKU；DT 7.897 GiB（8 GiB 窗口内），MemTotal 7378824 kB | ADT 单段 8 GiB |
-| 面板 | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`，`mi,panel-id <0x4b38 0x420200>` | 面板 XML |
+| 面板 | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`，`mi,panel-id <0x4b38 0x420200>`，1 片/包 | 面板 XML 与 DSC |
+| xbl_a | 8 MiB，sha256 `14ef0bd6…`，内含 2564096 B 的 EDK II 卷（偏移 0x93000） | `Binaries/odin` 来源 |
+| boot 头 | `header_version = 3`（偏移 40 的 u32），kernel/tags/page 字段在 v3 移到 vendor_boot | `board.toml [bootimg]` |
 | 根卷 UUID | 04769D26-2CA0-4825-B443-E2E5F88300F2（IPSW System 卷） | `board.toml [payload.adt]` |
 | 采集方法 | `fastboot boot twrp-3.7.0_11-0-odinx.img` 后 root adb 读取；UUID 用 `diskutil apfs list` | [FACTS.md](FACTS.md) |
 
@@ -111,8 +113,7 @@ sh package/run-tests.sh
 | 缺口 | 只来自设备的原因 | 获取方式 |
 | --- | --- | --- |
 | `DSDT.aml` | 厂商固件产物 | `adb pull /sys/firmware/acpi/tables/DSDT` 或解 FV |
-| `Binaries/odin` | 厂商 UEFI 驱动，禁止再分发 | 本机固件提取 |
-| 面板 XML | 供应商面板描述 | 按已验证时序生成 |
+| Mu-Silicium 检出树输入 | `[uefi_fd]` 基址/大小、BootShim、mkbootimg 属于固件树不是板级包 | 在 `uefi-odin` 外铺 Mu 树，补 `Resources/Configs/odin.toml` |
 | `.ftb` | 只存在供应商 `firmware` 分区 | 刷写路径运行时读取 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | Wi-Fi 料号 | 需要 dmesg 实际绑定 | `facts/dmesg.txt` 中的 `qca6490` |
@@ -127,6 +128,7 @@ sh package/run-tests.sh
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
 | 结构预检 | 临时副本中 `example=false` 后 `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 60 patches` |
 | 设备采集 | `scripts/collect-device-inputs.sh` | 退出码 0，打印 LBA 区间 |
+| UEFI 二进制生成 | `UNIXNU_UEFI=../uefi-odin python3 scripts/import-odin-uefi.py --image facts/xbl_a.img` | `94 AArch64 modules; 51 raw files` |
 | 完整打包 | `scripts/package.sh --os 17 --uefi ../uefi-odin` | 被 `example = true` 拒绝，直到首启有证据 |
 
 主机 `python3` 为 3.9 时没有 `tomllib`，用 `/opt/homebrew/bin/python3.13` 或按

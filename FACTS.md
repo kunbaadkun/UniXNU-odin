@@ -566,6 +566,7 @@ no partition. `facts/` holds the raw output and is git-ignored.
 | userdata cross-check | `partition-size:userdata` 0x38263FB000 = 241159876608 B = 58876923 x 4096 | fastboot |
 | super | GPT entry 56, LBAs 698368..2926591 (2228224 x 4096 = 8.5 GiB) | GPT dump |
 | boot_a | sde12, 393216 sectors = 192 MiB, sha256 `e0c67f73...4fa6889` | sysfs, `dd` |
+| boot image header | `header_version = 3` (u32 at offset 40); kernel_addr, tags_addr and page_size are zero or junk, because v3 keeps the kernel, cmdline and page size in vendor_boot | `facts/boot_a.img` |
 | DRAM | reg `<0x0 0x80000000 0x0 0x39700000 0x0 0xc0000000 0x1 0xc0000000>`, ddr_device_type 0x08 | applied DT |
 | DRAM size | 7.897 GiB of a full 8 GiB window (hole 0x6900000 at 0xB9700000..0xC0000000); MemTotal 7378824 kB | DT, `/proc/meminfo` |
 | Panel | `qcom,mdss_dsi_k8_42_02_0a_dsc_cmd`, mi,panel-id `<0x4b38 0x420200>`, oled_panel_id K8_0A | applied DT, cmdline |
@@ -574,6 +575,29 @@ no partition. `facts/` holds the raw output and is git-ignored.
 
 The applied DT also carries the complete k8 panel node (timings, DCS sequences, TE/ESD GPIOs), so
 the panel XML set can be generated from `facts/odin-fdt.dts` instead of the vendor dtsi alone.
+
+### Vendor UEFI volume (2026-11-06, same unit)
+
+`fastboot boot` of the same recovery gave a byte-exact read of `xbl_a` (`facts/xbl_a.img`,
+sha256 `14ef0bd648b68f476a6cc4aed49453e5476c1375017da9e8d2940e03ef225264`, 8 MiB). The whole
+UEFI is in it, and the earlier assumption that it sits in `abl` is wrong:
+
+| Fact | Value | Source |
+| --- | --- | --- |
+| XBL layout | ELF, 15 program headers, one EDK II FFS2 volume at 0x93000, 2564096 bytes | UEFI header walk, `UEFIExtract` |
+| Volume contents | SEC core, DXE core, 2 nested FV images, 91 DXE drivers, 51 freeform files | `UEFIExtract` dump |
+| Nested volumes | GUID-defined sections with GUID `e91f301d-79be-5343-91c2-d23bc959ae0c`, gzip payload | section headers |
+| ABL | 2 MiB, one 196608-byte FV holding a single LZMA-compressed `LinuxLoader` - no DXE driver, no panel XML | `facts/abl_a.img` |
+| Drivers present | `UFSDxe`, `DisplayDxe`, `EnvDxe`, `I2CDxe`, `GpiDxe`, `SPIDxe`, `PILDxe`, `TzDxeLA`, `QcomChargerDxeLA`, `HALIOMMUDxe`, `ClockDxe`, `ICBDxe`, ... | `facts/xbl-fv/fv_outer.bin.dump` |
+| odin panel description | `Panel_K8_42_02_0a_amoled_dsc_cmd.xml`, FFS GUID `6FF4EF1B-166B-4D80-B27D-4A31E6D3B298` | freeform file in the volume |
+| Raw config files | `uefipil.cfg` 21E9BDD9-, `QcomChargerCfg.cfg` 45FE4B7C-, `BATTERY.PROVISION` F780C779-, `SecParti.cfg` A1E235DE- | same GUIDs as the venus package's `RAW.inc`, byte for byte |
+| Generated binaries | 94 AArch64 modules with `.inf`/`.depex` wrappers, 51 raw files, written to `Binaries/odin` | `scripts/import-odin-uefi.py` |
+
+Two k8 descriptions exist in the image and they disagree. The freeform file in the volume - the
+one `DisplayDxe` reads - matches this board's device tree exactly: vertical porch 2000/2704,
+DSC slice 1080x12, one slice per packet, profile 8, 60 Hz, 1100000000 bit-clock, 4 lanes. The
+other, a single-line copy in the ELF's data area, carries slice height 40, profile 4 and porches
+20/8, which no odin timing uses. The volume copy is the authority and is what the FDF points at.
 
 ## Still required, and why nothing was invented for them
 
@@ -596,6 +620,18 @@ the panel XML set can be generated from `facts/odin-fdt.dts` instead of the vend
   `0xf100000` (see the ACPI cross-check). Re-read `pinctrl-lahaina.c`'s register base against that
   distinction, or settle it from odin's own dumped DSDT, before `tb_pin_ctl()` is used on hardware.
 - **`odin/DSDT.aml`**: dumped from this unit's firmware, never copied from venus.
+- ~~Vendor DXE drivers and the panel XML set~~ closed by the 2026-11-06 XBL read: `scripts/import-odin-uefi.py`
+  now generates `Binaries/odin` - 94 AArch64 modules plus 51 raw files, including this board's
+  `Panel_K8_42_02_0a_amoled_dsc_cmd.xml` - from the volume inside `xbl_a`, with the stock GUIDs.
+  The bytes stay outside Git; the FDF entries in `uefi-odin` were rewritten to point at them.
+  What is still missing on the firmware side is only the ACPI table `odin/DSDT.aml`.
+- **Mu-Silicium checkout inputs.** `board.toml` points `--uefi` at `uefi-odin`, and the driver
+  expects that directory to be a Mu-Silicium checkout: `Resources/Configs/odin.toml` (the
+  `[uefi_fd]` base and size compiled into BootShim), `BootShim/BootShim.S`,
+  `Resources/Scripts/mkbootimg.py` and the `[firmware] submodules` and `patches` lists. The
+  package repo carries the board delta only, so a firmware build still needs the Mu tree placed
+  around it. venus's `Resources/Configs/venus.toml` is the shape of what is missing; its values
+  are not odin's, because odin's stock boot image is header version 3.
 - ~~DRAM size~~ closed by the 2026-11-05 measurement: an 8 GiB SKU. The applied DT splits it into
   `0x80000000+0x39700000` and `0xC0000000+0x1C0000000` around a 0x6900000 hole; the ADT takes one
   contiguous range, which is the full 8 GiB window starting at 0x80000000.

@@ -34,19 +34,23 @@
 #define DB_MODE_60_V_BACK 2000                     /* [V] line 58 */
 #define DB_MODE_60_V_FRONT 2704                    /* [V] line 59 */
 #define DB_MODE_60_V_PULSE 2                       /* [V] line 60 */
-#define DB_MODE_90_FPS 90                          /* [R] timing@1 */
-#define DB_MODE_90_V_BACK 1000                     /* [R] timing@1 */
-#define DB_MODE_90_V_FRONT 1336                    /* [R] timing@1 */
-#define DB_MODE_120_FPS 120                        /* [R] timing@2 */
-#define DB_MODE_120_V_BACK 500                     /* [R] timing@2 */
-#define DB_MODE_120_V_FRONT 652                    /* [R] timing@2 */
+#define DB_MODE_90_FPS 90                          /* [V] applied DT timing@1 */
+#define DB_MODE_90_V_BACK 1000                     /* [V] applied DT timing@1 (0x3e8) */
+#define DB_MODE_90_V_FRONT 1336                    /* [V] applied DT timing@1 (0x538) */
+#define DB_MODE_120_FPS 120                        /* [V] applied DT timing@2 */
+#define DB_MODE_120_V_BACK 500                     /* [V] applied DT timing@2 (0x1f4) */
+#define DB_MODE_120_V_FRONT 652                    /* [V] applied DT timing@2 (0x28c) */
 
 /* ---- DSC ------------------------------------------------------------------------ */
+/* The Lineage copy of the vendor panel file (dsi-panel-k8-42-02-0a-dsc-cmd.dtsi:249) asks for two
+ * slices per packet; this unit's applied device tree and the Panel_K8 description inside its own
+ * XBL firmware volume both say one. The device's value is used, because a packet carrying two
+ * 1080x12 slices is a different wire format from one carrying a single slice. */
 #define DB_DSC_VERSION 0x11                        /* [V] line 245 */
 #define DB_DSC_SCR_VERSION 0x00                    /* [V] line 246 */
 #define DB_DSC_SLICE_WIDTH 1080                    /* [V] line 248 */
 #define DB_DSC_SLICE_HEIGHT 12                     /* [V] line 247 */
-#define DB_DSC_SLICE_PER_PKT 2                     /* [V] line 249 */
+#define DB_DSC_SLICE_PER_PKT 1                     /* [V] applied DT, all three timings */
 #define DB_DSC_BIT_PER_COMPONENT 10                /* [V] line 250 */
 #define DB_DSC_BIT_PER_PIXEL 8                      /* [V] line 251 */
 
@@ -94,11 +98,17 @@ static inline uint32_t db_backlight_wire_level(uint32_t level)
 }
 
 /* ---- GPIOs ---------------------------------------------------------------------- */
-#define DB_TE_GPIO 82                              /* [R] xiaomi-sm8350-common.dtsi:279-288 */
-#define DB_RESET_GPIO 24                           /* [R] same; also the pinctrl group with
+#define DB_TE_GPIO 82                              /* [V] applied DT platform-te-gpio 0x52 */
+#define DB_RESET_GPIO 24                           /* [V] applied DT platform-reset-gpio 0x18;
+                                                    * also the pinctrl group with
                                                     * gpio24/42/75/83 (odin-pinctrl.dtsi:4-22) */
 #define DB_AVDD_GPIO 12                            /* [R] display_panel_avdd, 5500000 uV fixed,
-                                                    * display/lahaina-sde-display.dtsi:22-35 */
+                                                    * display/lahaina-sde-display.dtsi:22-35.
+                                                    * Contradicted by this unit: its k8 supply
+                                                    * list has avdd at 3000000 uV as a PMIC
+                                                    * entry (dsi_panel_pwr_supply_k8), not a
+                                                    * 5.5 V gpio. Settle it on hardware before
+                                                    * any code drives it. */
 
 /* ---- controller windows --------------------------------------------------------- */
 /* [R] display/lahaina-sde-common.dtsi. Not reproduced by this port yet; confirm before the
@@ -136,8 +146,11 @@ static inline uint32_t db_lines_for_buffers(uint32_t buffers) {
                    buffers ? buffers : 0;
 }
 
-/* True when every reported [R] value has been reproduced; callers must not claim a mode
- * until the display record cites the file and line for the porch values it uses. */
+/* True when every reported [R] value has been reproduced. The three porch sets, the DSC block, TE
+ * and reset now come from this unit's own applied device tree, and the DSC block is cross-checked
+ * against the panel description in its XBL firmware volume. What keeps this at 0 is DB_AVDD_GPIO,
+ * which that same tree contradicts, and the controller windows quoted from lahaina-sde-common.dtsi
+ * but never read back. Callers must not claim those until a run reproduces them. */
 static inline int db_reported_inputs_reviewed(void) { return 0; }
 
 #endif /* ODIN_DISPLAY_BOARD_H */

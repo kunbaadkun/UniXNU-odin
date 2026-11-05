@@ -84,7 +84,27 @@ int main(void) {
     check(db_lines_for_buffers(3) == 3, "three-buffer chain allowed");
     check(db_lines_for_buffers(4) == 0, "four-buffer chain refused");
 
-    check(db_reported_inputs_reviewed() == 0, "display porch values still unreviewed");
+    /* Timing and DSC as this unit reports them. The three modes keep the horizontal blanking and
+     * only trade vertical porch for refresh; the slice-per-packet value is the one that most
+     * changes the wire format, and this board's own firmware volume agrees with its device tree
+     * rather than with the Lineage copy of the panel file. */
+    check(DB_MODE_60_FPS == 60u && DB_MODE_60_V_BACK == 2000u && DB_MODE_60_V_FRONT == 2704u,
+          "60 Hz porch pair read from the applied device tree");
+    check(DB_MODE_90_FPS == 90u && DB_MODE_90_V_BACK == 1000u && DB_MODE_90_V_FRONT == 1336u,
+          "90 Hz porch pair read from the applied device tree");
+    check(DB_MODE_120_FPS == 120u && DB_MODE_120_V_BACK == 500u && DB_MODE_120_V_FRONT == 652u,
+          "120 Hz porch pair read from the applied device tree");
+    check(DB_DSC_SLICE_WIDTH == 1080u && DB_DSC_SLICE_HEIGHT == 12u,
+          "DSC slices span the panel width in 12-line bands");
+    check(DB_DSC_SLICE_PER_PKT == 1u, "one slice per packet, as this unit's DT and XBL both say");
+    check(DB_DSC_BIT_PER_COMPONENT == 10u && DB_DSC_BIT_PER_PIXEL == 8u,
+          "10 bits per component compressed to 8 bits per pixel");
+    check((uint64_t)DB_CLK_HZ == 1100000000u, "the bit clock the vendor description carries");
+    check(DB_TE_GPIO == 82u && DB_RESET_GPIO == 24u,
+          "tear-effect and reset pins confirmed on the device, not from a sibling board");
+
+    check(db_reported_inputs_reviewed() == 0,
+          "avdd and the controller windows stay unreproduced, so the gate stays closed");
 
     /* ---- storage: the windows that carry over and the ones that must not ----------- */
     check(UB_HOST_BASE == 0x01d84000ULL && UB_HOST_SIZE == 0x3000ULL,

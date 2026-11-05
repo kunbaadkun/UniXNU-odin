@@ -131,6 +131,20 @@ else
     fi
 fi
 
+# The UEFI volume lives in xbl, not abl, on this board, and scripts/import-odin-uefi.py builds
+# Binaries/odin from it. Read-only dumps; a partition is never written.
+for partition in xbl_a abl_a; do
+    if adb shell "test -e /dev/block/by-name/$partition" 2>/dev/null; then
+        adb exec-out "dd if=/dev/block/by-name/$partition bs=1048576 2>/dev/null" > "$facts/$partition.img" 2>/dev/null || true
+        if [ -s "$facts/$partition.img" ]; then
+            say "collect: $partition -> facts/$partition.img ($(wc -c < "$facts/$partition.img") bytes)"
+        else
+            rm -f "$facts/$partition.img"
+            say "collect: $partition unreadable from this shell; rerun from a recovery whose adb is root"
+        fi
+    fi
+done
+
 dram=$(sh_out 'grep MemTotal /proc/meminfo' | tr -s ' ')
 node=$(sh_out 'for n in /sys/firmware/devicetree/base/memory /sys/firmware/devicetree/base/memory@*/reg; do [ -e "$n" ] && od -An -tx4 "$n"; done' | tr '\n' ' ')
 say ""
