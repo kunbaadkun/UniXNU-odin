@@ -103,8 +103,8 @@ sh package/run-tests.sh
 | `unique_chip_id` | `required` | 每次构建用 `--unique-chip-id` 传入，不入库 | `board.toml [payload.adt]` |
 | `root_match_volume_uuid` | 已设（04769D26…） | 已满足：IPSW 的 System 卷 | `board.toml [payload.adt]` |
 | `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
-| `CONFIG_XNU_NATIVE_UFS` | 未设 | 「可编译」这一步本机做不到：`build-arm-driver.py` 要 XNU **源码构建**的 compile record（`build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/…cpo.json`），本机内核是打过补丁的 prelinked cache（`kernel.json` 里 `abi_qualified = false`）。要么换源码 OS profile，要么就不指望根挂载 | `configs/odin_defconfig` |
-| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | 同一道闸门（驱动归档走的都是源码构建记录）；SM8350 的寄存器/时钟事实已在 `package/OdinGpuPower.c` 等主机测试里钉住 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_UFS` | 未设 | 之前记的「本机做不到」已在 2026-11-06 08:00 撤回：odin 这台机器**有**源码构建产物（`tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/` 528 MB、123 个 `.cpo.json`），今天已经为本板产出三个驱动归档（`libArmCpu.a`/`libArmDTPlatform.a`/`libSoftwareAES.a`，日志都是 `-Werror build and arm64-apple-ios17.0 object audit passed`），未改一字码的 SM8550 存储驱动也在同一棵树里编过（`libShengUfs.a` 514112 B）。真正的缺口是把 SM8550 的基址/GCC 分支号/SMMU 流 ID/userdata 几何换成 odin 的（值都已在 `package/OdinUfs*.{c,h}` 钉好并做过主机测试），以及要真机才有资质 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | 同一处更正：归档这条路是通的（`Adreno740` 的 `os_abi` 就写着 `ipados-17.7.11-21H461`）；剩下的是 A660 与 A740 的 GMU/PM4 差异与 odin 的电源轨，寄存器/时钟事实已在 `package/OdinGpuPower.c` 等主机测试里钉住 | `configs/odin_defconfig` |
 | `[userdata]` 几何 | 已填（2967552..61844474） | 2026-11-05 实测，重分区后需重测 | `board.toml` |
 
 运行期门控（任一不满足即拒绝，不会带病继续）：
@@ -126,7 +126,7 @@ sh package/run-tests.sh
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 固件到 XNU 的那一段还没接上机 | 文档「Required integration」要求的六个模块里，本 FD 原先只有 DiskIo 与 Fat 两个；补上之后复查又发现 `UniXNURamDiskDxe`/`DarwinBoot` 只在 `APRIORI.inc` 里，而 FV 的内容清单是 `DXE.inc`，GenFds 对只在 APRIORI 出现的模块一声不响地丢掉——编译过 ≠ 打进去。第二处缺口在共享树：upstream Mu-Silicium 的 SEC 根本不保存 x0（`grep -rni EntryArg` 在 `Silicon/Silicium`、`Common/Mu`、`Common/Mu_OEM_Sample` 全空），所以 `UniXNURamDiskDxe` 只会打印 `no entry argument HOB` | 六件现在逐字节在 `FVMAIN.Fv`（按 `FILE_GUID` 与 `UNIXNURAMDISK`/`DarwinBoot` 字符串各命中数核对），SEC 的 x0→GUID HOB 由 `apply-odin-sec-patch.py` 打上，FD 偏移 `0xcb78` 即那 16 字节；FD 仍 0x200000，两个镜像已重打待 `fastboot boot`，读 `UNIXNU.TXT` 与 `DARWINBOOT: command line:` |
 | 设备目前需要人工恢复 | 用 `--panic-screen --no-reset` 跑 payload 那次之后，手机既不回 fastboot 也不出现在 USB 上，主机做任何事都没用 | 长按电源 10–15 秒强制重启 → `fastboot flash boot_a facts/boot_a.img` 还回机主系统；之后的无人值守轮次一律用 `entry_probe_reset_delay = 6` |
-| 根挂载需要一次 OS profile 决定 | 本机内核是「打过补丁的 prelinked cache」，而 `build-arm-driver.py` 那套驱动归档要 XNU **源码构建**的 compile record（`build/xnu/ios-obj/…/IOPlatformExpert.cpo.json`，实测 FileNotFoundError）；没有存储驱动，XNU 就挂不上根 | 二选一：换源码构建的 OS profile（文档明确说 iOS 17 历史结果不算这条路的资质），或接受「启动到内核入口为止」。这是决定，不是任务，见 FACTS 的 unattended round 一节 |
+| 根挂载还差一个 odin 的存储组件 | 「要换源码 OS profile」这个判断是错的，已撤回：那个 `FileNotFoundError` 来自跑 `UniXNU/scripts/build-arm-driver.py`（它的 `ROOT` 是指向共享仓的那份拷贝，共享仓里没有 `build/`），而内核步骤真正跑的、也是唯一能读到编译记录的那份是树里的 `tree/scripts/build-arm-driver.py`。prelinked cache 之所以「可执行字节没变」，是因为没选任何存储/GPU 组件，不是因为选不了 | 做移植而不是做决定：把 `ShengUfs@99d8bcd3` 的 SM8550 常量按 odin 值替换（依赖 `VerifiedRoot@974f043d`、`VirtioMmioBlock@4e1013eb` 已在 catalog 里钉好），选进 `[components]`+`[kernel] archives`，再开 `CONFIG_XNU_NATIVE_UFS` 与 `native-ufs-root=1`；根挂载的**资质**仍要真机（Data seed + 已知块读回） |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 

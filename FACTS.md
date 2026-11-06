@@ -1147,6 +1147,12 @@ correction is in the same places the claim was.
 
 ### What the host tooling can and cannot verify for a kernel-side component (2026-11-06)
 
+*Withdrawn the same day, two sections below: the gate this section describes does not exist. The
+compile records it says are absent are present in the assembled device tree, three driver archives were
+already built for odin from them, and the unmodified SM8550 storage driver builds there too. Kept as
+written because the FileNotFoundError it quotes is real and its cause - which copy of
+`build-arm-driver.py` was run from where - is the lesson.*
+
 `docs/porting/drivers.md` #3 makes board drivers a device-repository thing: sources under `package/`,
 recipe under `scripts/`, and the command (or `component:<ID>`) placed in `[kernel] archives`. The
 reference recipe is `scripts/build-arm-driver.py`, and running it for an existing component shows the
@@ -1180,6 +1186,11 @@ What is left is therefore ordered and small: the device run of the images built 
 now exist to make that run answer something), and a decision about the OS storage path - a source-build
 OS profile, or no root mount. `payload.py` refuses to build a payload that claims `native-ufs-root=1`
 without a Data seed, which is the same gate seen from the other side.
+
+*The second half of that paragraph was the wrong premise, and the correction is the next-but-one
+section: the profile odin already selects is the one the driver catalog is ABI-qualified for, its source
+build and compile records exist in the tree, and what is missing is odin's own constants inside a storage
+component. The `payload.py` refusal stands - a Data seed is still needed, and that needs the device.*
 
 ### The next device session, in order
 
@@ -1235,6 +1246,11 @@ which cannot carry a driver archive at all (no `ios-obj` compile records), so ro
 source-build OS profile - the route the docs mark as not qualified for historical iOS 17 results - or
 an explicit acceptance that odin boots as far as kernel entry and no further. Everything before that
 line is ready; the images are staged and the instruments are in the firmware.
+
+*Written at 06:21 on the strength of one FileNotFoundError, and retracted at 08:00 by the last section of
+this file: the `ios-obj` records exist, three driver archives were already built from them for this board,
+and the SM8550 storage driver builds in the same tree. So this is not a fork in the road - what is left is
+odin's hardware constants inside a storage component, plus the device to qualify it on.*
 
 ## The manual copies became preflight entry one, and the FD hash turned out to mean nothing (2026-11-06, 07:00-07:35)
 
@@ -1328,6 +1344,76 @@ none`, 1,650,688 bytes) is the one this unit has booted before.
 
 `fastboot devices` and `adb devices` were checked again at the end of this step (07:35): still nothing.
 The unit needs the physical power-key hold, so the v10 pair stays staged.
+
+## There was no ABI wall: the driver archives build, and one already does (2026-11-06, 07:40-08:00)
+
+The section above, `board.toml`, `porting.toml` and README's two `CONFIG_XNU_*` gate rows all say that a
+driver archive cannot be compiled here because `build-arm-driver.py` needs XNU **source-build** compile
+records and "this port's kernel step produces a patched prelinked cache instead". That is wrong in its
+middle step and wrong in its conclusion, and the correction moves odin's remaining work from a decision
+to a port.
+
+What is actually on disk, from the kernel step that ran at 02:04-02:06 this morning:
+
+| Check | Result |
+| --- | --- |
+| `logs/kernel-bootstrap.log`, `logs/kernel.log` | 40,829,817 and 117,395 bytes - a real XNU source build ran for odin (`kernel.py` line 1: "build from the patched Apple source, then prelink against the original kernelcache") |
+| `tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/` | 528 MB, 123 `*.cpo.json` records, `mach.development.bcm2837.unstripped.noctf` present |
+| the record the builder wants: `iokit/DEVELOPMENT/IOPlatformExpert.cpo.json` | **exists**, 10,011 bytes |
+| archives already built for odin | `libArmCpu.a` 258,152, `libArmDTPlatform.a` 194,552, `libSoftwareAES.a` 207,584 bytes, each logged `-Werror build and arm64-apple-ios17.0 object audit passed` |
+| `logs/prelink.log` | "Experimental candidate: 51937280 bytes; **executable bytes unchanged**; runtime unqualified" |
+
+The last two rows are the whole story. Driver archives are built - three of them, for this board, today -
+and the prelinked candidate's executable bytes did not change because **no storage or GPU component was
+selected**, not because one could not be. `kernel.json`'s `abi_qualified = false` /
+`runtime_qualified = false` describes the patched cache's own qualification, and I read it as a gate on
+compiling components; nothing in `kernel.py` makes that connection.
+
+Where the FileNotFoundError came from: `build-arm-driver.py` resolves `ROOT = Path(__file__).parents[1]`
+and reads `ROOT/build/xnu/ios-obj/...`. The repro I recorded was `cd UniXNU && python3
+scripts/build-arm-driver.py RamBlock`, whose ROOT is the shared repository - and `UniXNU/build` does not
+exist at all. The same file is also assembled into the device tree, where ROOT *is* the tree that holds
+the records; that is the copy the kernel step runs (`build_archives()` runs the recipe with
+`cwd=ctx.tree`). Same script, two locations, one of them working.
+
+Then the check that settles it: the SM8550 storage driver, unmodified, built inside odin's tree.
+
+```sh
+cd UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
+git clone git@github.com:UniXNU/ShengUfs.git        # checkout 99d8bcd3, the pinned revision
+rsync -a --exclude .git --exclude tests … drivers/ShengUfs/
+# its two declared dependencies, at their pinned revisions:
+#   kits/VerifiedRoot   974f043d…   (supplies verified_root.h)
+#   drivers/VirtioMmioBlock 4e1013eb…
+UNIXNU_XNU_ARCH=arm64 UNIXNU_IOS_VERSION=17.0 UNIXNU_DEVICE=$PWD/../../../../../UniXNU-odin \
+  python3.13 scripts/build-arm-driver.py ShengUfs
+# ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed
+```
+
+`build/sheng-ufs/libShengUfs.a` is 514,112 bytes with a 510,296-byte arm64 `NativeUfs.o`, and the builder's
+own flags prove the dependency contract: for `component == 'NativeUfs'` it adds `-I build/storage-abi/include`,
+`-I kits/VerifiedRoot/include`, `-I drivers/VirtioMmioBlock`, `-DNATIVE_VERIFIED_BLOCK=1`,
+`-DNATIVE_VERIFIED_BLOCK_MULTI_POLICY=1` and `-mgeneral-regs-only`. `ShengUfs` and `Adreno740` both carry
+`os_abi = ['ipados-17.7.11-21H461']` in `components.toml` - the profile odin selects - so the catalog
+already considers this kernel ABI buildable for a board driver.
+
+So the honest statement of the remaining work, in place of the wall:
+
+- The port is **constants and policy, not infrastructure**: SM8550 host/PHY bases (`0x01d84000/0x3000`),
+  GCC branch ids, apps-SMMU stream `0x60` and the sheng userdata geometry in `NativeUfs.cpp` (44
+  address literals), `GccUfs.h` (16), `SmmuTakeover.h` (20), `RootCommands.h` (33), `RootLayout.h` (7).
+  odin's own values for each of those are already pinned and host-tested in `package/OdinUfs*.{c,h}`,
+  `dts/` and `[userdata]` - which is what makes this a review-and-substitute task.
+- Doing it does not need the device, but *qualifying* it does: a storage driver that has only ever
+  compiled is a lower record level than the docs' "block reads / root / persistence" milestones, and
+  `payload.py` still refuses a payload that claims `native-ufs-root=1` without a Data seed.
+- The unit has been unreachable the whole time, so nothing here was booted; and the archive above was
+  built from the **SM8550** source, deliberately, to prove the mechanism. It is not odin's driver and it
+  is not in any image: `board.toml` still selects five components and has no `[kernel] archives` key, and
+  `/tmp/odin-payload-v10.img` is byte-for-byte the image built before this section (sha256
+  `860d63a4f044415d…`, re-read after the experiment). The three copied component directories and
+  `build/sheng-ufs/` were then deleted from the generated tree, so nothing SM8550-shaped is left where a
+  later build could read it as odin's; repeating the measurement is three clones and one command.
 
 ## Still required, and why nothing was invented for them
 
