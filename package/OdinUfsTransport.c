@@ -415,6 +415,63 @@ int ut_in_window(struct ut_host *h, uint64_t lba, uint32_t blocks)
            blocks <= h->log_blocks - (lba - h->log_first);
 }
 
+int ut_place(struct ut_placement *out, uint64_t partition_first, uint64_t partition_last,
+             uint32_t reserve_mib, int log_on, uint64_t store_blocks, uint64_t image_bytes,
+             const char **why)
+{
+    if (!out || !why) return UT_ERR_PARAM;
+    *why = "";
+
+    /* [V] :1257-1265 - the default is taken for anything the driver cannot use, including a value
+     * that parses but exceeds the clamp. The block count is MiB times 256 because the blocks here
+     * are the 4096-byte logical blocks every READ(10)/WRITE(10) path uses. */
+    uint32_t mib = reserve_mib > UT_MAX_RESERVE_MIB ? UT_DEFAULT_RESERVE_MIB : reserve_mib;
+    uint64_t reserve = (uint64_t)mib * 256u;
+    if (!reserve && log_on)
+    {
+        *why = "reserve too small for the log";
+        return UT_ERR_PARAM;
+    }
+    if (partition_last < partition_first)
+    {
+        *why = "size";
+        return UT_ERR_PARAM;
+    }
+    uint64_t partition = partition_last - partition_first + 1;
+    uint64_t image = (image_bytes + 4095) / 4096;
+
+    /* [V] :1294 the two refusals, in the driver's order and with its words. */
+    if (!store_blocks || reserve >= partition || store_blocks > partition - reserve)
+    {
+        *why = "size";
+        return UT_ERR_PARAM;
+    }
+    if (partition - store_blocks - reserve < image + UT_ROOT_SLACK)
+    {
+        *why = "overlaps the root image";
+        return UT_ERR_PARAM;
+    }
+    if (log_on && reserve < UT_LOG_BLOCKS + UT_EXPORT_BLOCKS)
+    {
+        *why = "reserve too small for the log";
+        return UT_ERR_PARAM;
+    }
+
+    memset(out, 0, sizeof *out);
+    out->reserve_blocks = reserve;
+    out->store_first = partition_last + 1 - reserve - store_blocks;   /* [V] :1299 */
+    out->store_blocks = store_blocks;
+    if (log_on)
+    {
+        out->log_first = partition_last + 1 - UT_LOG_BLOCKS;           /* [V] :1480 */
+        out->log_blocks = UT_LOG_BLOCKS;
+        /* [V] :1481-1483 - one window for both, starting at the export region. */
+        out->window_first = out->log_first - UT_EXPORT_BLOCKS;
+        out->window_blocks = UT_EXPORT_BLOCKS + UT_LOG_BLOCKS;
+    }
+    return UT_OK;
+}
+
 int ut_adopt(struct ut_host *h, uint32_t gdsc_status, uint32_t axi_cfg, uint32_t ahb_cfg)
 {
     if (!ub_transport_ready()) return UT_ERR_PARAM;

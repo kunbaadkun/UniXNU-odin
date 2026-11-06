@@ -508,6 +508,68 @@ int main(void)
     check(ut_submit(&h, 3u, 4096u, 1000u) == UT_ERR_PARAM, "an unknown direction refuses");
     check(g_nwr == after_adopt, "and neither rings the doorbell");
 
+    /* ---- where the store and the log actually land, from the driver's own rule ------
+     * Odin's measured geometry (board.toml [userdata]: first 2967552, last 61844474, 4096-byte
+     * logical blocks) and the driver's numbers, so the enablement arithmetic is pinned here instead
+     * of being worked out on the unit. */
+    const uint64_t first = 2967552, last = 61844474;
+    const uint64_t partition = last - first + 1;            /* 58876923 blocks, 224.57 GiB */
+    const uint64_t data = 1048576;                          /* a 4 GiB store */
+    struct ut_placement p;
+    const char *why;
+
+    check(partition == 58876923ULL, "the recorded userdata span in 4096-byte blocks");
+    check(ut_place(&p, first, last, 1024, 1, data, 8ULL << 30, &why) == UT_OK, "default placement accepts");
+    check(*why == 0, "and says no reason");
+    check(p.reserve_blocks == 262144, "1024 MiB is 256 times 1024 four-KiB blocks");
+    check(p.store_first == 60533755ULL && p.store_blocks == data, "the store ends below the reserve");
+    check(p.store_first + p.store_blocks == last + 1 - p.reserve_blocks, "exactly one reserve above it");
+    check(p.log_first == 61836283ULL && p.log_blocks == UT_LOG_BLOCKS, "the log owns the last 32 MiB");
+    check(p.window_first == 61770747ULL && p.window_blocks == UT_LOG_BLOCKS + UT_EXPORT_BLOCKS,
+          "one write window carries the export region and the log");
+    check(p.store_first + p.store_blocks <= p.window_first, "store and log window do not touch");
+    check(p.window_first - (p.store_first + p.store_blocks) ==
+              p.reserve_blocks - UT_LOG_BLOCKS - UT_EXPORT_BLOCKS,
+          "the gap is the reserve left over by the log");
+
+    /* The refusals, in the driver's words. */
+    check(ut_place(&p, first, last, 1024, 1, 0, 4096, &why) == UT_ERR_PARAM, "an empty store refuses");
+    check(strcmp(why, "size") == 0, "as size");
+    check(ut_place(&p, first, last, 1024, 1, partition - 262144 + 1, 4096, &why) == UT_ERR_PARAM,
+          "a store that reaches into the reserve refuses");
+    check(strcmp(why, "size") == 0, "again as size");
+    check(ut_place(&p, first, last, 1024, 1, partition - 262144, 4096, &why) == UT_ERR_PARAM,
+          "the largest store leaves nothing below for the root image");
+    check(strcmp(why, "overlaps the root image") == 0, "and says so");
+    check(ut_place(&p, first, last, 128, 1, data, 4096, &why) == UT_ERR_PARAM,
+          "128 MiB of reserve cannot hold a 288 MiB log");
+    check(strcmp(why, "reserve too small for the log") == 0, "with the log's own reason");
+    check(ut_place(&p, first, last, 0, 1, data, 4096, &why) == UT_ERR_PARAM,
+          "a zero reserve refuses while the log is on");
+    check(ut_place(&p, last, first, 1024, 1, data, 4096, &why) == UT_ERR_PARAM,
+          "an inverted span refuses");
+    check(ut_place(&p, first, last, 99999, 1, data, 8ULL << 30, &why) == UT_OK,
+          "an out-of-range reserve falls back to the default");
+    check(p.reserve_blocks == 262144, "the same 1024 MiB, not 99999 MiB");
+    check(ut_place(&p, first, last, 0, 0, data, 4096, &why) == UT_OK,
+          "with the log off a zero reserve gives the partition to Data");
+    check(p.reserve_blocks == 0 && p.log_blocks == 0 && p.window_blocks == 0, "and opens no log window");
+
+    /* The placement must actually satisfy the window policy the transport enforces at write time. */
+    reset_mocks();
+    arm_firmware_list();
+    h = host_of();
+    adopt_ready(&h);
+    check(ut_place(&p, first, last, 1024, 1, data, 8ULL << 30, &why) == UT_OK, "placement for the host");
+    check(ut_open_store(&h, p.store_first, p.store_blocks) == UT_OK, "the store opens");
+    check(ut_open_log(&h, p.window_first, p.window_blocks) == UT_OK, "the log window opens");
+    check(ut_in_window(&h, p.store_first, 1u), "the store's first block is writable");
+    check(ut_in_window(&h, p.store_first + p.store_blocks - 1, 1u), "and its last");
+    check(!ut_in_window(&h, p.store_first + p.store_blocks, 1u), "one past it is not");
+    check(ut_in_window(&h, p.window_first, 1u), "the export region is writable");
+    check(ut_in_window(&h, p.log_first, UT_LOG_BLOCKS), "so is the whole log");
+    check(!ut_in_window(&h, p.window_first - 1, 1u), "and the gap between them is not");
+
     if (failures) { printf("ufs-transport: %d checks failed\n", failures); return 1; }
     printf("ufs-transport: all checks passed\n");
     return 0;

@@ -283,6 +283,24 @@ cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
 改掉它反而是移植错误。剩下的是真机里程碑，按 `docs/porting/ufs.md` 的顺序：寄存器 → DMA 与命令 →
 已知块 → 根 → 持久化。
 
+## Data 与日志窗口从哪来（2026-11-06 09:45）
+
+启用清单不再靠猜，成员都是从代码里读出来的：
+
+| 项 | 来源 | 本机取值 |
+| --- | --- | --- |
+| Data store 地址 | `NativeUfs.cpp:1283-1310`：`first = userdata_last + 1 - reserve - blocks`，GPT 自己算 | 4 GiB 请求落在 LBA 60533755 |
+| reserve | `sheng-log-reserve=<MiB>`，默认 1024，>16384 回落默认，1 MiB = 256 个 4 KiB 块 | 262144 块，占 61582331..61844474 |
+| 日志区 | 分区末尾 32 MiB（`kLogReserveBlocks = 8192`） | 61836283 起 8192 块 |
+| 日志写窗口 | 一个窗口含下面 256 MiB 导出区（`kExportBlocks = 65536`），共 73728 块 | 61770747 起 |
+| Data 大小 | 不在板级配置里：`drivers/RamBlock/NativeRamBlock.cpp:89-96` 弱导入这五个导出并按它自己的 RAM 盘大小算 | 选中 `RamBlock` 才有 |
+| 链接闸门 | `build-xnu-4k-baseline.sh:207,719` | `XNU_NATIVE_RAM_BLOCK=1`（且 `XNU_SOURCE_STORAGE` 不为 1） |
+
+三条纪律由此而来：`sheng-log-reserve` 首次写入前定死、之后不改（改了旧 store 会被读成空白）；
+别的设备记录里的 `native-ufs-stream=0xe0`、`native-ufs-smmu-takeover=1` 这个实现不解析，抄过来是空转；
+`ut_place()` 与 `ut_in_window()` 的主机断言已经覆盖三句拒绝理由（`size`、`overlaps the root image`、
+`reserve too small for the log`），所以这些数在真机之前就能核对。
+
 ## FD 里到底有没有模块，以及 x0 的去向（2026-11-06）
 
 三条只能在产物上验的规则，构建日志一句都不会提醒；第三条说的是怎么读产物本身：

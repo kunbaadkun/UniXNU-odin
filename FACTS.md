@@ -1735,6 +1735,64 @@ payload's Data seed is still absent, and both v10 images are still byte-identica
 were booted at 08:25. Selection here means "this is what a build produces", and the kernel still does
 not force-load the driver until the unit reads a known block back.
 
+## The Data window is not a board number, and the enablement list is now a list rather than a guess (2026-11-06, 09:25-09:45)
+
+Enabling storage was described as "two edits plus the Data seed". The seed was never named, so it was
+read out of the driver instead of copied from another device's record, and three things came out.
+
+**The driver's argument surface, from its own source.** `package/ufs/NativeUfs.cpp` parses eleven boot
+arguments, no more: `native-ufs-probe`, `native-ufs-root`, `native-ufs-diagnostics`,
+`native-ufs-stats-delay` and seven sheng-prefixed policy ones (`sheng-log`, `sheng-log-reserve`,
+`sheng-data-persist`, `sheng-dpu`, `sheng-dpu-scanout`, `sheng-wifi`, `sheng-wifi-attr`). So
+`native-ufs-stream=0xe0` and `native-ufs-smmu-takeover=1`, which other device records in
+`docs/.vitepress/device-records/` pass for their UFS bring-up, are **not read by this implementation**
+- `grep -r "native-ufs-stream" package/ufs` is empty. Copying those records verbatim would have added
+arguments that do nothing while the stream id actually came from the compiled constant `0xE0`. The
+same rule the identity question turned on applies to their names: they are `runtime_identifiers`-class
+identifiers of the official component, so they stay spelled `sheng-*`.
+
+**The store's address is computed, not configured.** `native_ufs_store_open` (`:1283-1310`) derives it
+from the GPT it parsed: `reserve = <MiB> * 256` four-KiB blocks with `sheng-log-reserve` defaulting to
+1024 and anything above 16384 falling back to that default, then
+`first = userdata_last + 1 - reserve - blocks`, refused as `size` when the request does not fit above
+the reserve, as `overlaps the root image` when what remains below it is smaller than the root image
+plus 1024 blocks. The log is fixed geometry (`:1468-1487`): the last 32 MiB of the partition
+(`kLogReserveBlocks = 8192`) with a 256 MiB export region below it (`kExportBlocks = 65536`), opened as
+**one** write window of 73728 blocks - and if the reserve cannot hold both it refuses as
+`reserve too small for the log`. The code also says the reserve is a lifetime value: "a different value
+moves the store: the old one is read as blank".
+
+Transcribed into the host transport as `ut_place()` and asserted against this unit's measured geometry
+in suite `ufs-transport` (`package/OdinUfsTransport.c`, `package/OdinUfsTransportTests.c`), with
+`first_lba = 2967552`, `last_lba = 61844474` (58,876,923 blocks):
+
+| value | 4096-byte LBA | size |
+| --- | --- | --- |
+| Data store, 4 GiB request | 60533755 | 1048576 blocks |
+| reserve above it (1024 MiB) | 61582331 .. 61844474 | 262144 blocks |
+| log region (last 32 MiB) | 61836283 | 8192 blocks |
+| log write window (export + log) | 61770747 | 73728 blocks |
+| unused gap between store and window | 61582331 .. 61770746 | 188416 blocks (736 MiB) |
+
+**The size does not come from the board either.** `native_ufs_store_open` has no caller inside the
+driver - it is one of five weak-imported exports (`store_open/store_read/store_write/store_sync/
+store_gpt_check`) that `drivers/RamBlock/NativeRamBlock.cpp:89-96` calls, and it sizes the store from
+its own RAM disk (`(isBig ? big.bytes : sparse.bytes) / 4096`). So "the Data seed" is not a
+`board.toml` number: it is RamBlock being selected and linked, plus whatever `--data-ramdisk`
+(`payload.check_data_input`, required with `CONFIG_XNU_OWNER_DATA_MOUNT`) the owner Data volume needs.
+`RamBlock` is catalog-selected (`scope = "storage"`, no dependencies, recipe
+`build-arm-driver.py RamBlock` -> `build/ram-block/libRamBlock.a`) and it links only under
+`XNU_NATIVE_RAM_BLOCK=1` (`build-xnu-4k-baseline.sh:207,719`), so selecting it changes what builds and
+not what boots, exactly like ShengUfs did above.
+
+Enablement is therefore a named list, all of it host-verifiable except the milestones: `[components]
+include` gains `RamBlock`; `CONFIG_XNU_NATIVE_UFS=y` plus `CONFIG_XNU_NATIVE_RAM_BLOCK=y`; the kernel
+arguments `native-ufs-root=1` and `sheng-data-persist=1` (or `=2`, the level that asks the driver for
+its own write window) and `sheng-log=1` only once a log channel is wanted; the Data seed supplied
+through `--data-ramdisk`; and one fixed `sheng-log-reserve` chosen before the first write and never
+changed afterwards, because the store's address depends on it. Nothing in that list has been applied:
+the two v10 images still hash `860d63a4…` and `673a93a1…`.
+
 ## Still required, and why nothing was invented for them
 
 

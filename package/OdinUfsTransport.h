@@ -160,6 +160,43 @@ int ut_open_store(struct ut_host *h, uint64_t first, uint64_t blocks);
 int ut_open_log(struct ut_host *h, uint64_t first, uint64_t blocks);
 int ut_in_window(struct ut_host *h, uint64_t lba, uint32_t blocks);
 
+/* ---- where the two write regions actually go -----------------------------------
+ * The driver does not take window addresses from the board: it derives them from the GPT and from
+ * the reserve, and the derivation is what an image has to keep stable for its whole life - the
+ * comment at NativeUfs.cpp:1254 says a changed reserve "moves the store: the old one is read as
+ * blank". So this is the rule transcribed, with the driver's own numbers rather than a shape copied
+ * from another device's kernel arguments:
+ *
+ *   reserveBlocks()  sheng-log-reserve=<MiB>, default 1024, any value above 16384 falls back to the
+ *                    default, and the product is in 4096-byte blocks, so 1 MiB is 256 blocks.
+ *                    0 gives the whole partition to Data and is only sane with the log off, which
+ *                    this function refuses. [V] :1256-1265
+ *   store            first = last + 1 - reserve - blocks, refused as "size" if the request does not
+ *                    fit above the reserve, and as "overlaps the root image" if what is left below
+ *                    the store is smaller than the root image plus 1024 blocks. [V] :1294-1299
+ *   log              the last 32 MiB of the partition (8192 blocks), and the log's single write
+ *                    window also carries the 256 MiB export region below it, so the opened window is
+ *                    73728 blocks starting 65536 below the log's first. The reserve has to hold both
+ *                    or the log refuses as "reserve too small for the log". [V] :1468-1487
+ *
+ * `why` receives the driver's own refusal word so a device log can be read against the source. */
+#define UT_LOG_BLOCKS 8192u                  /* [V] kLogReserveBlocks */
+#define UT_EXPORT_BLOCKS 65536u              /* [V] kExportBlocks */
+#define UT_DEFAULT_RESERVE_MIB 1024u         /* [V] kDefaultReserveMiB */
+#define UT_MAX_RESERVE_MIB 16384u            /* [V] the clamp in reserveBlocks() */
+#define UT_ROOT_SLACK 1024u                  /* [V] the + 1024 in both checks */
+
+struct ut_placement {
+    uint64_t store_first, store_blocks;
+    uint64_t log_first, log_blocks;          /* the log region itself */
+    uint64_t window_first, window_blocks;    /* the one write window the driver opens for it */
+    uint64_t reserve_blocks;
+};
+
+int ut_place(struct ut_placement *out, uint64_t partition_first, uint64_t partition_last,
+             uint32_t reserve_mib, int log_on, uint64_t store_blocks, uint64_t image_bytes,
+             const char **why);
+
 /* Byte offsets inside the shared DMA buffer, as functions so a test can assert them against the
  * layout the descriptors encode. */
 static inline uint32_t ut_utrd_offset(void) { return 0u; }
