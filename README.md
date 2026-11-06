@@ -18,9 +18,9 @@
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
 | 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `59d21101…`，只是这一份产物的标识：整树重编会重链 160 个模块，字节不可复现） | 已编译，预检八条全绿（第一条 `sync-odin-uefi.py` 把 overlay 差异装进检出，不再靠手动 `cp`），`[firmware] patches` 也真正生效（GIC 未注册 handler 的电平中断会被 mask）。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上；trace 驱动新增 `fdt handoff:` / `memory map:` 两行，第一跑就能自己回答「payload 那块内存还在不在」 | [uefi-odin](https://github.com/qine233/uefi-odin) |
-| 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 已编译并完成 prelink | [configs/odin_defconfig](configs/odin_defconfig) |
+| 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 源码构建 + prelink 都跑过（`logs/kernel-bootstrap.log` 40 MB、`tree/build/xnu/ios-obj/` 528 MB、123 个 compile record），但 prelink 报告「可执行字节没变」——`[kernel] archives` 是空的，没选任何驱动归档，不是编不出来 | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 85,536,768 B（80 MiB payload + 定时 reset），FD-only 1,650,688 B | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下）。两个镜像已按带 HOB 的新 FD 重打，等设备回来 `fastboot boot` | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启 | `boot.img` 85,536,768 B（80 MiB payload + 定时 reset），FD-only 1,650,688 B | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下）。两个镜像已按带 HOB 的新 FD 重打，等设备回来 `fastboot boot` | 08:25 对 v10 payload 做了一次 `fastboot boot`（`Sending OKAY 1.939s`/`Booting OKAY 0.169s`，任何分区都没写），08:26:30 **设备自己回到 recovery**——04:20 那次要靠长按电源键，带 `--reset-delay 6` 的内核副本确实会自己收尾；但 adb 只在线约 90 秒，挂载命令到达时 USB 已掉，所以这份 FD 写的 `UNIXNU.TXT` 还是没读到。08:20 从 recovery 只读挂载拉回的五个 `UefiLog*.txt` 属于更早的镜像（没有仪器、也没有 `DarwinBoot`）：都到 `Start EBS`、都没有 `ReadyToBoot`，所以当时的停止点在 DXE 内部。读日志不再需要往 `boot_a` 刷 recovery：原厂 recovery 的 adbd 就是 uid=0，`read-boot-trace.py pull` 走的就是这条路 | | [docs/bringup-zh.md](docs/bringup-zh.md) |
 
 ## 子系统进度
 
@@ -29,8 +29,8 @@
 | 子系统 | 实现 | 主机 | 设备 | 主要缺口 |
 | --- | --- | --- | --- | --- |
 | UFS 传输层 | `OdinUfsTransport.c` | 通过 | 未验证 | 实机 UTRD/门铃时序 |
-| UFS SMMU 接管 | `OdinUfsSmmu.c` | 通过 | 未验证 | 需要 SM8350 组件承载（任务 15） |
-| UFS 内核组件 | 未开始 | — | — | `ShengUfs` 是 SM8550 专用，需 fork |
+| UFS SMMU 接管 | `OdinUfsSmmu.c`（模型）+ `package/ufs/SmmuTakeover.h`（内核侧，流 ID 已由 `0x60` 改成 odin 的 `0xE0`） | 通过 | 未验证 | 接管序列要在本机 SMMU 上跑一次才算（TCU/CB 归属与 sCR0 现状都还是 sheng 的读数） |
+| UFS 内核组件 | `package/ufs/`（`ShengUfs@99d8bcd3` 换 odin 常量：`GccUfs.h` 重写 + `NativeUfs.cpp` 22 行，其余逐字节相同） | 构建通过（`scripts/build-odin-ufs.py`：`-Werror` + `arm64-apple-ios17.0` 对象审计，且脚本自己把 `0xE0`/AXI `0x77010`/AHB `0x77018` 等值从产物读回来；不是行为级主机测试） | 未验证 | 没选中（`[kernel] archives` 空、`CONFIG_XNU_NATIVE_UFS` 未设）；继承的 `org.blu-sharky.NativeUfs` 身份待查；里程碑要从真机读回 |
 | GCC 时钟 | `OdinClocks.c` | 通过 | 未验证 | 分支族已确认，缺上机读数 |
 | 电源轨 | `OdinPowerBoard.c` | 通过 | 未验证 | PMIC 写入路径（RPMh/SPMI）未实现 |
 | 面板上下电 | `OdinPowerBoard.c` | 通过 | 未验证 | k8 供电序列已转录 |
