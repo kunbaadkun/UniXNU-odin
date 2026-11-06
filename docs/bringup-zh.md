@@ -295,6 +295,9 @@ cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
 | 日志写窗口 | 一个窗口含下面 256 MiB 导出区（`kExportBlocks = 65536`），共 73728 块 | 61770747 起 |
 | Data 大小 | 不在板级配置里：`drivers/RamBlock/NativeRamBlock.cpp:89-96` 弱导入这五个导出并按它自己的 RAM 盘大小算 | 选中 `RamBlock` 才有 |
 | 链接闸门 | `build-xnu-4k-baseline.sh:207,719` | `XNU_NATIVE_RAM_BLOCK=1`（且 `XNU_SOURCE_STORAGE` 不为 1） |
+| 归档路径能不能改 | 同一脚本 `:639` 把 `UFS_ARCHIVE` 写死成 `build/sheng-ufs/libShengUfs.a`；本 pin 里 `grep -rn NATIVE_UFS_ARCHIVE scripts/` 为空 | 别的设备记录用的 `CONFIG_XNU_NATIVE_UFS_ARCHIVE` 在这里是空转配置，写了也不会被读 |
+| 弱导入契约 | `nm -u libRamBlock.a` 要六个 `native_ufs_store_*`，`nm --defined-only` odin 的 `libShengUfs.a` 恰好定义这六个，差集为空 | 少一个不会报错：`NativeRamBlock.cpp:89` 取地址判空后 store 静默不开 |
+| AES 前置 | `build-xnu-4k-baseline.sh:214-219` 要求 `XNU_NATIVE_AES=1` | odin 解析后的 `.config` 第 6 行已是 `CONFIG_XNU_NATIVE_AES=y`，这条今天就已满足 |
 
 三条纪律由此而来：`sheng-log-reserve` 首次写入前定死、之后不改（改了旧 store 会被读成空白）；
 别的设备记录里的 `native-ufs-stream=0xe0`、`native-ufs-smmu-takeover=1` 这个实现不解析，抄过来是空转；

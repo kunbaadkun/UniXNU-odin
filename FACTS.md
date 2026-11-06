@@ -1793,6 +1793,50 @@ through `--data-ramdisk`; and one fixed `sheng-log-reserve` chosen before the fi
 changed afterwards, because the store's address depends on it. Nothing in that list has been applied:
 the two v10 images still hash `860d63a4…` and `673a93a1…`.
 
+## RamBlock is the Data side, and its contract with odin's storage archive closes symbol by symbol (2026-11-06, 09:45-10:00)
+
+`docs/porting/drivers.md` #2 lists the storage family as "ShengUfs, RamBlock, VirtioMmioBlock,
+VerifiedRoot", and the previous section showed why the second of those is not optional for odin: the
+Data store's size and its open call come from RamBlock, not from the board. It is now selected - the
+ninth name in `[components] include` - and measured rather than assumed:
+
+- the tree gained `drivers/RamBlock` (catalog checkout at `4be2d7eb05ef5a98126c91e0302c149140c0e3e1`)
+  plus `drivers/NativeRamBlock`, which is the `legacy_name` alias the resolution rules add, not a
+  second component.
+- the catalog recipe builds it against this kernel's records: `RamBlock: -Werror build and
+  arm64-apple-ios17.0 object audit passed`, `build/ram-block/libRamBlock.a` 301,472 bytes with
+  `NativeRamBlock.o` inside.
+- the contract between the two archives is now checked, not hoped for. `nm -u` on RamBlock asks for
+  six `native_ufs_store_*` names (`mode`, `open`, `read`, `write`, `sync`, `gpt_check`); `nm
+  --defined-only` on odin's `libShengUfs.a` defines exactly those six, and the difference is empty.
+  That matters because the imports are `weak_import`: a missing one does not fail the link, it fails
+  the `if (... && &native_ufs_store_open && ...)` test at `NativeRamBlock.cpp:89`, and the store
+  silently never opens.
+
+Two link gates were read out of `build-xnu-4k-baseline.sh` instead of inferred, because both decide
+whether an enablement edit would even be honest:
+
+- `XNU_NATIVE_RAM_BLOCK=1` is refused unless `XNU_NATIVE_AES=1` (or `XNU_SOURCE_STORAGE=1`) at lines
+  214-219. Odin already resolves `CONFIG_XNU_NATIVE_AES=y` (`.config` line 6), so that precondition is
+  met today and needs no new component.
+- `XNU_OWNER_DATA_MOUNT` is read at line 418 with a default of 0 and only becomes a `-D` flag for
+  `kern_exec.o` (line 507) - it is a mount-path switch, not a driver switch.
+
+And one thing that does *not* exist here: the sibling record for another board says
+"point `CONFIG_XNU_NATIVE_UFS_ARCHIVE` at build/luming-ufs/libLumingUfs.a", which reads as if the
+native-UFS archive path were configurable. It is not, in this pinned tree - line 639 hardcodes
+`UFS_ARCHIVE=$ROOT/build/sheng-ufs/libShengUfs.a`, and `grep -rn NATIVE_UFS_ARCHIVE` over `scripts/`
+and the docs returns nothing (the 21 `_ARCHIVE=` assignments in that script cover other drivers). So
+the pipeline writing precisely that path, which is what the last section measured, is not a workaround
+- it is the only contract this build honors, and copying that record's config line would have been a
+second no-op alongside the two no-op boot arguments.
+
+Nothing was enabled: `CONFIG_XNU_NATIVE_RAM_BLOCK` and `CONFIG_XNU_OWNER_DATA_MOUNT` do not appear in
+odin's resolved `.config` at all, `CONFIG_XNU_NATIVE_UFS` is still "not set", no `--data-ramdisk` was
+passed, and the two v10 images were re-hashed after all of this and still read `860d63a4…` and
+`673a93a1…`. Selecting a component changes what the build produces; the link flags are what change
+what the phone boots, and those are still waiting on a known-block read.
+
 ## Still required, and why nothing was invented for them
 
 

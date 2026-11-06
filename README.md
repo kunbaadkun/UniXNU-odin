@@ -32,6 +32,7 @@
 | UFS SMMU 接管 | `OdinUfsSmmu.c`（模型）+ `package/ufs/SmmuTakeover.h`（内核侧，流 ID 已由 `0x60` 改成 odin 的 `0xE0`） | 通过 | 未验证 | 接管序列要在本机 SMMU 上跑一次才算（TCU/CB 归属与 sCR0 现状都还是 sheng 的读数） |
 | UFS 内核组件 | `package/ufs/`（`ShengUfs@99d8bcd3` 换 odin 常量：`GccUfs.h` 重写 + `NativeUfs.cpp` 22 行，其余逐字节相同），以 catalog 身份 `ShengUfs` 选中、`feeds.toml` 把源码钉在本仓 | 构建通过（catalog 配方 `build-arm-driver.py ShengUfs` 产出链接槽里的 `libShengUfs.a`；板级 `scripts/build-odin-ufs.py` 仍做 `-Werror` + `arm64-apple-ios17.0` 对象审计并把 `0xE0`/AXI `0x77010`/AHB `0x77018` 等值从产物读回来；不是行为级主机测试） | 未验证 | 没链接（`CONFIG_XNU_NATIVE_UFS` 未设、`native-ufs-root=1` 未加），因为里程碑要从真机读回；`org.blu-sharky.NativeUfs` 这个 bundle 身份按 migration.md 是必须保留的，不是待查项 |
 | GCC 时钟 | `OdinClocks.c` | 通过 | 未验证 | 分支族已确认，缺上机读数 |
+| owner Data 侧 | catalog 组件 `RamBlock`（`NativeRamBlock`，树里另有 legacy_name 别名目录）：它就是 Data store 的调用者，定大小与打开都由它做 | 构建通过（`build-arm-driver.py RamBlock` → `build/ram-block/libRamBlock.a` 301472 字节，`-Werror` + 对象审计；它与 odin 存储归档之间六个 `native_ufs_store_*` 符号逐一核对，差集为空） | 未验证 | 未链接：`CONFIG_XNU_NATIVE_RAM_BLOCK`/`CONFIG_XNU_OWNER_DATA_MOUNT` 未设、`--data-ramdisk` seed 未供；它的弱导入若缺失不会让链接失败，只会让 store 静默不开 |
 | 电源轨 | `OdinPowerBoard.c` | 通过 | 未验证 | PMIC 写入路径（RPMh/SPMI）未实现 |
 | 面板上下电 | `OdinPowerBoard.c` | 通过 | 未验证 | k8 供电序列已转录 |
 | DSI 背光 | `OdinDisplayBacklight.c` | 通过 | 未验证 | DCS 写通道在固件侧 |
