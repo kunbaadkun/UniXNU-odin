@@ -232,6 +232,35 @@ cd ../UniXNU
 原因都记在 [../FACTS.md](../FACTS.md)。`bootimg` 单独跑不会自动读 `[bootimg] dtb`（只有 `release` 会解析），
 所以要显式 `--dtb`。
 
+## odin 的存储驱动怎么编（2026-11-06）
+
+按 `docs/porting/drivers.md` #3，板级驱动的硬件源码放 `package/`、构建脚本放 `scripts/`、
+`[kernel] archives` 里放命令。本板的驱动是 `ShengUfs@99d8bcd3` 换掉 SM8550 常量后的分支，
+逐文件的差异写在 [package/ufs/README.md](../package/ufs/README.md)：只有 `GccUfs.h` 与 `NativeUfs.cpp`
+（22 行）不同，其余全部逐字节等于上游。
+
+```sh
+# 编译输入：驱动要用 VerifiedRoot 的头与 VirtioMmioBlock 的目录（catalog 里钉的依赖）
+cd UniXNU && ./unixnu tree -D ../UniXNU-odin --os ipados-17.7.11-21H461   # 装配树；内核步骤会自己备好这两个输入
+cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree \
+  python3.13 scripts/build-odin-ufs.py --clean
+# OdinUfs: -Werror build and arm64-apple-ios17.0 object audit passed, 513400 bytes
+```
+
+缺编译记录时脚本直接说「先跑内核步骤」，缺 `kits/VerifiedRoot/include/verified_root.h` 之类输入时它点名缺的是
+哪个组件——这两条就是本仓库早前把「找不到记录」误读成「本机编不了驱动」的地方。产物不只算过就完：脚本用
+`nm` 确认 `__ZN9NativeUfs10gMetaClassE` 与 `__ZN9NativeUfs12adoptAndReadEj` 真的在归档里，再用同一条 include
+路径做一次 `-dM -E`，要求 `NATIVE_UFS_STREAM` 展开成 `0xE0u`、AXI `0x77010u`、AHB `0x77018u`、host
+`0x01d84000ULL`、PHY `0x01d87000ULL`，两个没取到值的寄存器必须是 `0u`。留着 SM8550 常量（尤其 `0x60` 流 ID
+和 `0x77018` 这个在 SM8550 上是 AXI、在 SM8350 上是 AHB 的偏移）的驱动编得过、也过得了对象审计，所以这一步
+是必需的，不是装饰。
+
+**没有选中它。** `board.toml` 的 `[kernel] archives` 仍然不写、`[components] include` 仍是五项，
+`kernel.macho` 和 `/tmp/odin-*-v10.img` 与编驱动之前逐字节相同；原因写在 FACTS：一个请求列表停住就
+`panic()` 的驱动，在机主日常手机上没有跑过之前不该进镜像。选中要连着做三件事——用 `[components]` 正规引入
+依赖而不是手拷目录、弄清 `Info.plist` 里 `org.blu-sharky.NativeUfs` 这个继承来的身份在匹配规则下要不要换、
+然后按里程碑在真机上读回（寄存器 → DMA 与命令 → 已知块 → 根 → 持久化）。
+
 ## FD 里到底有没有模块，以及 x0 的去向（2026-11-06）
 
 三条只能在产物上验的规则，构建日志一句都不会提醒；第三条说的是怎么读产物本身：

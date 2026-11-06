@@ -1458,6 +1458,61 @@ source was just built. The qualification steps after that - known-block reads, r
 device steps and the unit is still unreachable; a driver that has only ever compiled sits below those
 milestones and will not be selected into an image until it has been read back.
 
+## odin has a storage driver that compiles, and it is not in any image (2026-11-06, 08:30-08:55)
+
+Following the table above through the route `docs/porting/drivers.md` #3 describes - hardware sources
+under `package/`, recipe under `scripts/`, `component:<ID>` or the script command in
+`[kernel] archives` - produced odin's first kernel-side driver object:
+
+```sh
+UNIXNU_TREE=UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree python3.13 scripts/build-odin-ufs.py --clean
+# OdinUfs: -Werror build and arm64-apple-ios17.0 object audit passed, 513400 bytes
+```
+
+The fork is deliberately small enough to review in one pass, and `package/ufs/README.md` states it
+file by file: `GccUfs.h` replaced with odin's values, `NativeUfs.cpp` changed in 22 lines, and
+**everything else byte-identical to `ShengUfs@99d8bcd3`** (verified with `cmp` against a fresh clone,
+not from memory - `RootCommands.h`, `SmmuTakeover.h`, `RootLayout.h`, `RootQueue.h`,
+`RootDiagnostics.h`, `RootPublication.h`, `RootTransportLayout.h`, `RootWindowRead.h`,
+`TransferPoll.h`, `Info.plist`, `LICENSE`). The 22 lines are exactly the SoC-bound sites the table
+predicted, and no others turned up:
+
+| Site | SM8550 as written | odin |
+| --- | --- | --- |
+| `smmuBypassStream (0x60, …)` in the adopt path | literal stream | `NATIVE_UFS_STREAM` = `0xE0` |
+| the probe=7 stream match `((smr ^ 0x60U) …)` and its `"sid0x60"` report | literal, and the number baked into the text | macro, and the value printed |
+| `mapPhys (0x15000000ULL, …)` twice | apps-SMMU base | `UFS_APPS_SMMU_BASE` (same address on both, but now it is a name with a citation) |
+| `mapPhys (GCC_BASE + 0x9e000, …)` and `read32 (memPhy, 0)` | SM8550's ufs_mem_phy GDSC window | refused: SM8350 has no such domain, so nothing is mapped and `memGdsc` reports 0 |
+| `read32 (gcc, GCC_UFS_PHY_PHY_AUX_ENABLE - 0x77000)` | `0x770b0` | refused: no odin value obtained |
+| sheng's `Hardware 2026-10-17` SMMU observations in the comments | read as if they were this board's | marked as that unit's, with odin's own reading named as outstanding |
+
+The recipe does not stop at "it compiled", because a driver that kept sheng's stream id would compile
+and audit identically. It reads the values back out of the artifact: `nm --defined-only` must show
+`__ZN9NativeUfs10gMetaClassE` and `__ZN9NativeUfs12adoptAndReadEj`, and a `-dM -E` pass over the same
+include path must report `NATIVE_UFS_STREAM 0xE0u`, `GCC_UFS_PHY_AXI_ENABLE 0x77010u`,
+`GCC_UFS_PHY_AHB_ENABLE 0x77018u`, `UFS_HC_BASE 0x01d84000ULL`, `UFS_PHY_BASE 0x01d87000ULL` and both
+refused values as `0u`. That check earned its place immediately: the first version asserted
+`org.blu-sharky.NativeUfs`, which is an `Info.plist` string and was never in the object.
+
+What is *not* done, and is the reason this is a compile and not a driver yet:
+
+- It is **not selected**. `[kernel] archives` stays unset and `[components] include` stays at its five
+  entries, so `kernel.macho` and both v10 images are unchanged (`/tmp/odin-payload-v10.img` still
+  `860d63a4f044415d…`). Enabling it would put an unexercised storage driver that calls `panic()` on a
+  stalled request list into the image the owner's phone boots.
+- The build needs `kits/VerifiedRoot@974f043d` and `drivers/VirtioMmioBlock@4e1013eb` present in the
+  tree as compile inputs; the recipe refuses with that named instead of producing a partial object.
+  Selecting the component properly is a `[components]` decision, not a manual copy, and it is recorded
+  as outstanding.
+- `Info.plist` still carries sheng's `org.blu-sharky.NativeUfs` / `NativeUfs` identity. One UFS driver
+  per kernel makes that survivable, but the matching rules for a board driver's personality are not
+  something this port should discover by booting; it is listed as an open item rather than renamed on
+  a hunch.
+- The milestones after compilation - registers readable, DMA and commands, known-block reads, root,
+  persistence - are device milestones. `package/OdinUfsTransport.c` already models the command and
+  completion paths against odin's own host tests, and the driver inherits that transport logic, but
+  inheriting a model is not the same as the controller answering.
+
 ## Still required, and why nothing was invented for them
 
 

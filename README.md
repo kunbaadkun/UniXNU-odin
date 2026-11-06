@@ -94,6 +94,7 @@ sh package/run-tests.sh
 | `ufs-smmu` | SMR/S2CR/CBAR 规划、接管复位、拒绝路径 |
 | `ufs-gcc` | `package/OdinUfsGcc.h` 的 SM8550→SM8350 时钟分支替换表：两处 enable 偏移跨代撞车（`0x77018`、`0x770cc`）、`0x77024` 在 SM8350 上是 RCG 而不是 enable、`phy_aux` 与 mem-phy GDSC 明确「没取到」而不是猜 |
 | `boot-trace` | `scripts/read-boot-trace.py` 的读回判定：ABL 消息顺序、`fdt handoff` 三种失败、缺 HOB 归因到预检第 7 条、`map=FREE-MEMORY` 的告警 |
+| `odin-ufs-build`（按需，不在 `run-tests.sh` 里） | `UNIXNU_TREE=<assembled tree> python3.13 scripts/build-odin-ufs.py --clean`：产物是 odin 的归档，且脚本自己把值读回来（`nm` 要看到 `__ZN9NativeUfs10gMetaClassE`/`adoptAndRead`，`-dM -E` 要报 `NATIVE_UFS_STREAM 0xE0u`、AXI `0x77010u`、AHB `0x77018u`、两个「没取到」为 `0u`），所以留着 SM8550 常量的驱动不可能骗过这一步 | 513400 字节 `libOdinUfs.a` |
 | `uefi-sync` | `scripts/sync-odin-uefi.py --self-test`：临时造一对 overlay/检出树，断言清单来自 overlay 的 Git 索引、`ACPI/Platforms`→`Silicium-ACPI/Platforms` 映射、`README.md`/`.gitignore` 不被装、漂移逐字节检出、装第二次是空操作、`$UNIXNU_UEFI` 指错就拒收 |
 
 ## 闸门
@@ -127,7 +128,7 @@ sh package/run-tests.sh
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 固件到 XNU 的那一段还没接上机 | 文档「Required integration」要求的六个模块里，本 FD 原先只有 DiskIo 与 Fat 两个；补上之后复查又发现 `UniXNURamDiskDxe`/`DarwinBoot` 只在 `APRIORI.inc` 里，而 FV 的内容清单是 `DXE.inc`，GenFds 对只在 APRIORI 出现的模块一声不响地丢掉——编译过 ≠ 打进去。第二处缺口在共享树：upstream Mu-Silicium 的 SEC 根本不保存 x0（`grep -rni EntryArg` 在 `Silicon/Silicium`、`Common/Mu`、`Common/Mu_OEM_Sample` 全空），所以 `UniXNURamDiskDxe` 只会打印 `no entry argument HOB` | 六件现在逐字节在 `FVMAIN.Fv`（按 `FILE_GUID` 与 `UNIXNURAMDISK`/`DarwinBoot` 字符串各命中数核对），SEC 的 x0→GUID HOB 由 `apply-odin-sec-patch.py` 打上，FD 偏移 `0xcb78` 即那 16 字节；FD 仍 0x200000，两个镜像已重打待 `fastboot boot`，读 `UNIXNU.TXT` 与 `DARWINBOOT: command line:` |
 | 设备目前需要人工恢复 | 用 `--panic-screen --no-reset` 跑 payload 那次之后，手机既不回 fastboot 也不出现在 USB 上，主机做任何事都没用 | 长按电源 10–15 秒强制重启 → `fastboot flash boot_a facts/boot_a.img` 还回机主系统；之后的无人值守轮次一律用 `entry_probe_reset_delay = 6` |
-| 根挂载还差一个 odin 的存储组件 | 「要换源码 OS profile」这个判断是错的，已撤回：那个 `FileNotFoundError` 来自跑 `UniXNU/scripts/build-arm-driver.py`（它的 `ROOT` 是指向共享仓的那份拷贝，共享仓里没有 `build/`），而内核步骤真正跑的、也是唯一能读到编译记录的那份是树里的 `tree/scripts/build-arm-driver.py`。prelinked cache 之所以「可执行字节没变」，是因为没选任何存储/GPU 组件，不是因为选不了 | 做移植而不是做决定：把 `ShengUfs@99d8bcd3` 的 SM8550 常量按 odin 值替换（依赖 `VerifiedRoot@974f043d`、`VirtioMmioBlock@4e1013eb` 已在 catalog 里钉好），选进 `[components]`+`[kernel] archives`，再开 `CONFIG_XNU_NATIVE_UFS` 与 `native-ufs-root=1`；根挂载的**资质**仍要真机（Data seed + 已知块读回） |
+| 根挂载还差真机资质，不缺构建 | odin 自己的存储驱动已经编出来了（`scripts/build-odin-ufs.py`：`OdinUfs: -Werror build and arm64-apple-ios17.0 object audit passed`，513400 字节），所以「换不换源码 OS profile」这个问题不存在了。没做的是**选中**它：`[kernel] archives` 仍空、`[components] include` 仍是五项、两个镜像与驱动编出来之前逐字节相同；而且它的构建还需要树里有 `kits/VerifiedRoot@974f043d` 与 `drivers/VirtioMmioBlock@4e1013eb` 两个编译输入。一个会在请求列表停住时 `panic()` 的未跑过的驱动进不了机主手机的镜像 | 按 docs 的 `[components]`/`[kernel] archives` 正规选中（不是手动拷目录）、`Info.plist` 还挂着 sheng 的 `org.blu-sharky.NativeUfs` 身份要先弄清匹配规则、然后真机按里程碑跑：寄存器可读 → DMA 与命令 → 已知块 → 根 → 持久化 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
 
