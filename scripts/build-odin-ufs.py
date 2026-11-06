@@ -24,6 +24,7 @@ block, because an archive that has only ever compiled is not a storage driver.
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -74,9 +75,12 @@ out = tree / 'build' / 'odin-ufs'
 out.mkdir(parents=True, exist_ok=True)
 archive = out / 'libOdinUfs.a'
 destination = out / 'OdinUfs.o'
+linked = tree / 'build' / 'sheng-ufs' / 'libShengUfs.a'
 if args.clean:
+    # Both copies, or a stale archive stays in the link path after a build that was meant to start over.
     archive.unlink(missing_ok=True)
     destination.unlink(missing_ok=True)
+    linked.unlink(missing_ok=True)
 
 command = []
 index = 0
@@ -146,6 +150,18 @@ for name, value in (('NATIVE_UFS_STREAM', '0xE0u'), ('GCC_UFS_PHY_AXI_ENABLE', '
     if seen.get(name) != value:
         sys.exit(f'build-odin-ufs: {name} expanded to {seen.get(name)!r}, expected {value!r} - '
                  'the driver did not compile against this board\'s GccUfs.h')
+
+# docs/porting/drivers.md #3 step 4: the recipe must produce the archive named by the link
+# configuration, and scripts/build-xnu-4k-baseline.sh names one path for the native-UFS slot
+# (XNU_NATIVE_UFS=1 links $ROOT/build/sheng-ufs/libShengUfs.a with -force_load). The slot is per
+# driver, not per board, so odin's object is installed there as well as under its own name. The
+# failure mode this answers is silent: an archive nothing links is a driver that is never in the
+# kernel, and the build would still print that it passed. It happens last, so a
+# build that fails the board-value check below never reaches the link path.
+linked.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(archive, linked)
+if linked.read_bytes() != archive.read_bytes():
+    sys.exit(f'build-odin-ufs: {linked} does not match {archive} after installing')
 
 print(f'OdinUfs: -Werror build and {TRIPLE} object audit passed, '
       f'{archive.stat().st_size} bytes from {tree}')

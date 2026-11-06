@@ -1194,15 +1194,25 @@ component. The `payload.py` refusal stands - a Data seed is still needed, and th
 
 ### The next device session, in order
 
-1. Power-key hold 10-15 s until the board answers `fastboot devices`; `getvar product` must read `odin`.
-2. `python3.13 scripts/read-boot-trace.py capture --image /tmp/odin-payload-v10.img` - one-shot boot,
-   no partition written, waits for the firmware to end its own run, pulls `UNIXNU.TXT` and
-   `UefiLog0..4.txt`, prints the verdict.
-3. If it reports no root: `fastboot flash boot_a <TWRP image>` and reboot into it. A flashed recovery
-   boots on this ROM while `fastboot boot` of the same image is refused by authentication, which is why
-   `boot_a` is the route; then `read-boot-trace.py parse <directory>` on the pulled files.
-4. `fastboot flash boot_a facts/boot_a.img`, `set_active a`, reboot, and check
-   `getprop sys.boot_completed` is `1` - the owner's phone, unchanged apart from what was read.
+Rewritten at 08:30 after the run above: steps 2 and 3 of the previous version are replaced, because
+stock recovery is root and `logfs` mounts from it, and because one no partition write is needed to
+read the instruments back.
+
+1. When the unit reappears, the log read is the first action, before any new boot: from recovery
+   `mount -o ro /dev/block/by-name/logfs`, `ls` for `UNIXNU.TXT`, pull whatever is there, then
+   `sha256sum /dev/block/by-name/boot_a` and compare with `e0c67f73…` to confirm the owner's partition
+   is still itself. If only adb-in-Android is available instead, reboot to recovery with
+   `adb reboot recovery`.
+2. `python3.13 scripts/read-boot-trace.py parse <directory>` on what came back - the classifier
+   already handles `fdt handoff:`, the `no entry HOB` cause and `map=FREE-MEMORY`.
+3. If there is still no `UNIXNU.TXT` after a v10 boot, the FD's trace driver is not reaching the
+   volume, so the next boot is the FD-only image (`/tmp/odin-fd-v10.img`, 1,650,688 bytes) to
+   separate "DXE stalled before the storage stack" from "the payload volume never mounted" - and only
+   then `fastboot flash boot_a <recovery>` as the last resort, with `facts/boot_a.img` ready to
+   restore and `set_active a` afterwards.
+4. Leave the phone able to boot its own system: `fastboot reboot` (or let recovery do it), and check
+   `getprop sys.boot_completed` is `1` when Android is up. `boot_a` is untouched by every step above
+   except step 3's last resort.
 
 ### The chain from ABL to XNU, link by link, read in the sources (2026-11-06)
 
@@ -1458,7 +1468,7 @@ source was just built. The qualification steps after that - known-block reads, r
 device steps and the unit is still unreachable; a driver that has only ever compiled sits below those
 milestones and will not be selected into an image until it has been read back.
 
-## odin has a storage driver that compiles, and it is not in any image (2026-11-06, 08:30-08:55)
+## odin has a storage driver that compiles, and it is not in any image (2026-11-06, 07:55-08:15)
 
 Following the table above through the route `docs/porting/drivers.md` #3 describes - hardware sources
 under `package/`, recipe under `scripts/`, `component:<ID>` or the script command in
@@ -1512,6 +1522,76 @@ What is *not* done, and is the reason this is a compile and not a driver yet:
   persistence - are device milestones. `package/OdinUfsTransport.c` already models the command and
   completion paths against odin's own host tests, and the driver inherits that transport logic, but
   inheriting a model is not the same as the controller answering.
+
+## The unit came back, the log volume reads without touching a partition, and one payload boot returned on its own (2026-11-06, 08:16-08:29)
+
+| Time | Observation |
+| --- | --- |
+| 08:16:39 | the watcher saw `11b5d7c3 fastboot` - the held state from 04:20 was over, without any host action |
+| 08:18 | `fastboot devices` showed it as **recovery**, and `adb devices -l` gave `product:odin model:Mi_MIX_4`; `adb shell id` is `uid=0(root) … context=u:r:su:s0` |
+| 08:20 | `mount -o ro /dev/block/by-name/logfs /dev/logfs_ro` in stock recovery lists `UefiLog0..4.txt`, 65,536 bytes each, and **no `UNIXNU.TXT`**; all five pulled to `facts/boot-trace/20261106-082027/` (`facts/` is gitignored) |
+| 08:20 | `read-boot-trace.py parse` on them: one boot's log reaches `Apply Overlay total time: 399 ms`, both reach `Start EBS [4605]` / `[5183]`, **neither has a `ReadyToBoot` line**, no `UNIXNU.TXT` |
+| 08:21:07 | `adb reboot bootloader` → `11b5d7c3 fastboot`; `getvar product` = `odin`, `current-slot` = `a`, `slot-successful:a` = `no`, `slot-retry-count:a` = `3` |
+| 08:25 | `fastboot boot /tmp/odin-payload-v10.img` (85,536,768 bytes): `Sending OKAY [1.939s]`, `Booting OKAY [0.169s]`, nothing written to any partition |
+| 08:26:30 | **the unit answered by itself**, in recovery with adb - no power-key hold, which is what the 04:20 round needed |
+| 08:27-08:29 | the mount attempt after that boot failed with `adb: no devices/emulators found`; the unit then left both channels, and a 45-minute watcher was started |
+
+Two things follow, and one measurement is still owed.
+
+**The readback channel does not need a partition write.** Step 3 of the session plan told the next
+reader to flash a recovery into `boot_a` because `fastboot boot` of TWRP is refused by ROM
+authentication. Stock recovery - already in this phone - is root, and `logfs` mounts read-only from
+it, so the instrumented volume is reachable with `adb shell mount -o ro`, `adb pull`, and
+`read-boot-trace.py parse`. That retires the only step in the plan that wrote a partition for
+observation. It has now been exercised for real: five files pulled, classified, and the classifier's
+"if ABL reached Start EBS, the stop is inside DXE" branch is what these logs actually say.
+
+**The v10 payload boot ended without human recovery.** The 04:20 round's run needed a physical
+power-key hold; this one came back into recovery on its own within about a minute, which is what the
+`entry_probe_reset_delay = 6` build is for. Falling into recovery rather than into Android is
+consistent with the A/B counters read at 08:21 (`slot-successful:a = no`, retry-count 3, since 6 at
+the earlier measurement): the one-shot boot ages the counter, and ABL sends the unit to recovery.
+Nothing on `boot_a` changed - it is still the owner's stock image - so a normal boot of the phone is
+not affected by these runs beyond that counter.
+
+**What is still owed.** The `UNIXNU.TXT` *after* the v10 boot was not read: the unit was in recovery
+for about ninety seconds and USB dropped before the mount completed, and it has not reappeared since.
+So the v10 firmware's own report - whether `OdinBringupLog` dispatched, what `fdt handoff:` said about
+the device tree and the initrd range, whether the log volume mounted at all - is still unmeasured, and
+the pre-08:20 logs are from the earlier images, which had no instruments and no `DarwinBoot` in the
+volume. The next sighting of the unit gets the log read as its first action; nothing about the FD or
+the driver work above is claimed as device-confirmed on the strength of this boot.
+
+## The archive the kernel link actually reads is named by the build script, not by the board (2026-11-06, 08:33)
+
+`docs/porting/drivers.md` #3 step 4 says the recipe "must produce the archive named by the link
+configuration", and the link configuration is `scripts/build-xnu-4k-baseline.sh`, which hardcodes one
+path per driver slot:
+
+```sh
+if [ "${XNU_NATIVE_UFS:-0}" = 1 ]; then
+  UFS_ARCHIVE=$ROOT/build/sheng-ufs/libShengUfs.a
+  test -f "$UFS_ARCHIVE"
+  KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$UFS_ARCHIVE"
+```
+
+The slot is per driver, not per board, and the same shape holds for `XNU_NATIVE_ADRENO`
+(`build/adreno740/libAdreno740.a`) and `XNU_ARMCPU` (`build/armcpu/libArmCpu.a`). So a board driver
+that writes only its own tidy path is a driver nothing links, and the build still prints that it
+passed. `build-odin-ufs.py` now installs to the slot path as well as to `build/odin-ufs/`, verifies
+the two are byte-identical, does it **after** the board-value read-back so a build that fails that
+check never reaches the link path, and deletes both copies under `--clean`. Current artifact:
+`4b10ad446f132b96fb102454ea6a37075d2f6bffb41c44ab0a2ade1be0803090`, 513,400 bytes, at both paths.
+
+Nothing links it yet, and that is the choice: `CONFIG_XNU_NATIVE_UFS` stays "not set" in
+`configs/odin_defconfig` and `[kernel] archives` stays absent until the driver has read a known block
+back. What enabling it takes is now named rather than guessed, and one of the four is already done:
+`CONFIG_XNU_BUILD_ARCHIVES=y` is on for odin already (resolved in
+`out/odin/ipados-17.7.11-21H461/odin/.config` line 1, from the SoC feed's config, not from
+`configs/odin_defconfig`) - which is also why `logs/component-ArmCpu.log` and its two siblings exist.
+What is left is the recipe command in `[kernel] archives`, `CONFIG_XNU_NATIVE_UFS=y`, and
+`VerifiedRoot`/`VirtioMmioBlock` arriving as selected components instead of the copied directories
+the recipe had to be pointed at today.
 
 ## Still required, and why nothing was invented for them
 

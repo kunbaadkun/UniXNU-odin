@@ -119,19 +119,57 @@ def capture(args):
                  'run `parse` against the pulled files - the trace of the run you just did is still '
                  'in that volume')
 
-    mounted = run(['adb', '-s', args.serial, 'shell', f'mkdir -p {MOUNT}; mount -t vfat {LOGPART} {MOUNT}'])
+    print(f'== reading the trace volume back')
+    read_volume(out, args.serial)
+    report(out, args.serial)
+
+
+def read_volume(out, serial):
+    """Pull the trace volume with nothing written: measured 2026-11-06, stock recovery is uid=0 and
+    mounts logfs read-only, so no partition has to be reflashed to read the instruments."""
+    if not rooted(serial):
+        print(f'== {serial} is in Android without root, which is what this ROM is; rebooting it into '
+              'the recovery that is already installed (stock recovery runs adbd as uid=0)')
+        run(['adb', '-s', serial, 'reboot', 'recovery'])
+        if not wait_for('adb', serial, 180):
+            sys.exit('the unit did not answer after rebooting into recovery; read nothing, wrote '
+                     'nothing but that reboot')
+        if not rooted(serial):
+            sys.exit(f'{LOGPART} needs root and this recovery does not have it; nothing was read')
+    mounted = run(['adb', '-s', serial, 'shell', f'mkdir -p {MOUNT}; mount -o ro {LOGPART} {MOUNT}'])
     if mounted.returncode:
-        sys.exit(f'cannot mount {LOGPART}: {mounted.stdout}{mounted.stderr}\n'
-                 'that needs root - the stock ROM on this build has none, so boot_a has to hold a '
-                 'recovery. Nothing was read; the run itself already happened.')
+        sys.exit(f'cannot mount {LOGPART} read-only: {mounted.stdout}{mounted.stderr}'
+                 'nothing was read and nothing was written')
     out.mkdir(parents=True, exist_ok=True)
     pulled = 0
+    listing = run(['adb', '-s', serial, 'shell', f'ls {MOUNT}'])
+    names = listing.stdout.split()
     for name in ['UNIXNU.TXT'] + [f'UefiLog{i}.txt' for i in range(5)]:
-        got = run(['adb', '-s', args.serial, 'pull', f'{MOUNT}/{name}', str(out / name)])
+        if name not in names:
+            continue
+        got = run(['adb', '-s', serial, 'pull', f'{MOUNT}/{name}', str(out / name)])
         pulled += 0 if got.returncode else 1
-    run(['adb', '-s', args.serial, 'shell', f'umount {MOUNT}'])
-    print(f'== {pulled} files in {out}')
-    report(out, args.serial)
+    run(['adb', '-s', serial, 'shell', f'umount {MOUNT}'])
+    print(f'== {pulled} files in {out} (volume held: {" ".join(names) or "nothing"})')
+    return out
+
+
+def rooted(serial):
+    who = run(['adb', '-s', serial, 'shell', 'id -u'])
+    return who.returncode == 0 and who.stdout.strip() == '0'
+
+
+def pull(args):
+    """The log read on its own, for the case where the unit is already back and the run happened
+    earlier - measured on this board, that is the common case at the start of a session."""
+    if args.serial not in subprocess.run(['adb', 'devices'], capture_output=True,
+                                         text=True).stdout:
+        sys.exit(f'{args.serial} is not on adb; recovery with rooted adb is what this reads from '
+                 '(fastboot cannot mount a filesystem). Nothing was read.')
+    out = Path(args.output) if args.output else ROOT / 'facts' / 'boot-trace' / time.strftime('%Y%m%d-%H%M%S')
+    require_unit(args.serial)
+    read_volume(out, args.serial)
+    return report(out, args.serial)
 
 
 def newest_firmware_log(directory):
@@ -300,6 +338,9 @@ parser.add_argument('--self-test', action='store_true', help='assert the classif
 sub = parser.add_subparsers(dest='step')
 p_parse = sub.add_parser('parse', help='read a directory of pulled logs')
 p_parse.add_argument('directory', type=Path)
+p_pull = sub.add_parser('pull', help='read the trace volume from a rooted recovery, booting nothing')
+p_pull.add_argument('--serial', default=SERIAL)
+p_pull.add_argument('--output', type=Path)
 p_capture = sub.add_parser('capture', help='boot one image and pull the logs back')
 p_capture.add_argument('--image', required=True)
 p_capture.add_argument('--serial', default=SERIAL)
@@ -311,6 +352,8 @@ if args.self_test:
     sys.exit(self_test())
 if args.step == 'parse':
     sys.exit(report(args.directory, SERIAL))
+if args.step == 'pull':
+    sys.exit(pull(args))
 if args.step == 'capture':
     capture(args)
 parser.print_help()

@@ -255,6 +255,12 @@ cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
 和 `0x77018` 这个在 SM8550 上是 AXI、在 SM8350 上是 AHB 的偏移）的驱动编得过、也过得了对象审计，所以这一步
 是必需的，不是装饰。
 
+链接位置也是脚本的一部分，不是靠人记：`scripts/build-xnu-4k-baseline.sh` 里 native-UFS 槽写死了
+`$ROOT/build/sheng-ufs/libShengUfs.a`（`XNU_NATIVE_UFS=1` 时 `-force_load`），槽是按驱动分的、不是按板子分的，
+所以 `docs/porting/drivers.md` #3 step 4 要求配方「产出链接配置所命名的那个归档」。脚本因此把产物同时装到那个槽路径
+（先做完下面所有检查再装，装完逐字节比对，`--clean` 两份都删）——只写自己漂亮路径的板级驱动，是「构建成功但其实
+没进内核」那种静默失败。
+
 **没有选中它。** `board.toml` 的 `[kernel] archives` 仍然不写、`[components] include` 仍是五项，
 `kernel.macho` 和 `/tmp/odin-*-v10.img` 与编驱动之前逐字节相同；原因写在 FACTS：一个请求列表停住就
 `panic()` 的驱动，在机主日常手机上没有跑过之前不该进镜像。选中要连着做三件事——用 `[components]` 正规引入
