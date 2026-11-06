@@ -24,16 +24,26 @@ os_profile = "ipados-17.7.11-21H461"
 description = "Xiaomi Mi MIX 4 (odin, Snapdragon 888+ / SM8350)"
 kit = "odin"
 
-# SoC-neutral implementations only. SM8550-scoped components (Adreno740, Sm8550Platform,
-# ShengUfs, ShengNovatekTouch, Ath12kWifi) are absent on purpose: the odin touch controller is
-# FocalTech over SPI and the Wi-Fi block is not WCN7850, so neither matches. See FACTS.md.
+# SoC-neutral implementations, plus ShengUfs with its source overridden below. The other
+# SM8550-scoped components (Adreno740, Sm8550Platform, ShengNovatekTouch, Ath12kWifi) are absent on
+# purpose: the odin touch controller is FocalTech over SPI, the Wi-Fi block is not WCN7850, and the
+# A740 GPU driver matches a7xx device-tree bindings this board does not publish - see the GPU area of
+# porting.toml and FACTS.md.
 # VerifiedRoot and VirtioMmioBlock are the compile inputs package/ufs/NativeUfs.cpp includes
-# (verified_root.h, and the block transport its read policy is written against) - they are
-# dependencies of the storage driver, not board drivers for odin, so they are selected without
-# appearing in [kernel] archives, which stays absent until the unit reads a known block back.
+# (verified_root.h, and the block transport its read policy is written against); they are ShengUfs's
+# catalog dependencies, so they arrive here as dependencies rather than as board drivers.
 [components]
+# ShengUfs is selected under its catalog identity, and feeds.toml pins its source to this board's
+# own fork, so the reference recipe compiles odin's constants (docs/porting/ufs.md "Configuration":
+# the storage component is selected in the complete include array; docs/porting/drivers.md step 5:
+# the component ID goes in [components] include and its recipe runs from the catalog). With
+# [kernel] archives absent, scripts/unixnu/kernel.py's archive_plan() treats that as implicit and
+# builds every selected kernel-stage component - which is why libArmCpu.a, libArmDTPlatform.a and
+# libSoftwareAES.a appear without any archives entry. Selection stops at the archive: the kernel only
+# force-loads it when CONFIG_XNU_NATIVE_UFS is set, and it is not, so this changes what builds, not
+# what boots.
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
-           "VerifiedRoot", "VirtioMmioBlock"]
+           "VerifiedRoot", "VirtioMmioBlock", "ShengUfs"]
 
 [kernel]
 defconfig = "odin_defconfig"

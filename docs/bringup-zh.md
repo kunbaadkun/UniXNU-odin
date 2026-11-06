@@ -242,8 +242,11 @@ cd ../UniXNU
 ```sh
 # 编译输入：驱动要用 VerifiedRoot 的头与 VirtioMmioBlock 的目录（catalog 里钉的依赖）
 cd UniXNU && ./unixnu tree -D ../UniXNU-odin --os ipados-17.7.11-21H461   # 装配树；内核步骤会自己备好这两个输入
+# 流水线那条路（选中文档形状后就是它产出链接槽里的归档）
+python3.13 out/odin/ipados-17.7.11-21H461/odin/tree/scripts/build-arm-driver.py ShengUfs
+# ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed
 cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree \
-  python3.13 scripts/build-odin-ufs.py --clean
+  python3.13 scripts/build-odin-ufs.py --clean      # 板级独立校验：同源码 + 值读回，不再写槽
 # OdinUfs: -Werror build and arm64-apple-ios17.0 object audit passed, 513400 bytes
 ```
 
@@ -255,17 +258,30 @@ cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
 和 `0x77018` 这个在 SM8550 上是 AXI、在 SM8350 上是 AHB 的偏移）的驱动编得过、也过得了对象审计，所以这一步
 是必需的，不是装饰。
 
-链接位置也是脚本的一部分，不是靠人记：`scripts/build-xnu-4k-baseline.sh` 里 native-UFS 槽写死了
-`$ROOT/build/sheng-ufs/libShengUfs.a`（`XNU_NATIVE_UFS=1` 时 `-force_load`），槽是按驱动分的、不是按板子分的，
-所以 `docs/porting/drivers.md` #3 step 4 要求配方「产出链接配置所命名的那个归档」。脚本因此把产物同时装到那个槽路径
-（先做完下面所有检查再装，装完逐字节比对，`--clean` 两份都删）——只写自己漂亮路径的板级驱动，是「构建成功但其实
-没进内核」那种静默失败。
+链接槽归流水线，不归板级脚本。`scripts/build-xnu-4k-baseline.sh` 里 native-UFS 槽写死了
+`$ROOT/build/sheng-ufs/libShengUfs.a`（`XNU_NATIVE_UFS=1` 时 `-force_load`），槽按驱动分、不按板子分，
+所以 `docs/porting/drivers.md` step 4 要求配方「产出链接配置所命名的那个归档」。本板满足这件事的方式不再是脚本
+往那个路径拷贝：`ShengUfs` 进了 `[components] include`，`feeds.toml` 用
+`[[source]] kind = "driver" name = "ShengUfs" local = "package/ufs"` 把它的源码钉在本仓（文档原话：
+「板级驱动子模块属于设备仓库，sheng 在那里钉 ShengUfs、ShengHidInput、ShengNovatekTouch、ShengPreflight」），
+于是装配出来的树里 `drivers/ShengUfs` 是指向 `package/ufs` 的符号链接，`unixnu status` 报
+`origin: local (feeds)`、revision 是本仓 commit。`[kernel] archives` 一个字都没写也没关系：
+`scripts/unixnu/kernel.py:126-129` 把「没有 component: 条目」当作隐含，会为所有 `build_stage = "kernel"`
+的选中组件跑 catalog 配方，所以 `build-arm-driver.py ShengUfs` 自己就产出那个槽（513480 字节，
+`ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed`）。这也是 `libArmCpu.a`
+那三个归档一直没有 archives 条目却被编出来的真正原因——之前把它解释成「空 = 什么都不编」是错的。
+顺带一条同类更正：同一份源码重跑同一配方，`libOdinUfs.a` 的 sha256 从 `130b09aa…` 变成 `007aa5f0…`，
+因为 `ar` 记时间戳——归档摘要和 FD 摘要一样只是「哪一次构建」的标识，不是内容校验，内容校验是上面那段读回。
 
-**没有选中它。** `board.toml` 的 `[kernel] archives` 仍然不写、`[components] include` 仍是五项，
-`kernel.macho` 和 `/tmp/odin-*-v10.img` 与编驱动之前逐字节相同；原因写在 FACTS：一个请求列表停住就
-`panic()` 的驱动，在机主日常手机上没有跑过之前不该进镜像。选中要连着做三件事——用 `[components]` 正规引入
-依赖而不是手拷目录、弄清 `Info.plist` 里 `org.blu-sharky.NativeUfs` 这个继承来的身份在匹配规则下要不要换、
-然后按里程碑在真机上读回（寄存器 → DMA 与命令 → 已知块 → 根 → 持久化）。
+**没链接它，但也没回避它。** `configs/odin_defconfig` 里 `CONFIG_XNU_NATIVE_UFS` 仍未设、
+`native-ufs-root=1` 仍未加、`[payload]` 的 Data seed 仍缺，`kernel.macho` 与 `/tmp/odin-*-v10.img`
+和编驱动之前逐字节相同（`860d63a4…`／`673a93a1…`）；原因写在 FACTS：一个请求列表停住就 `panic()` 的驱动，
+在机主日常手机上没跑过之前不该进镜像。启用只剩两处编辑加一个 seed，而且三者一起进或都不进。
+原先记成「待查」的 `Info.plist` 身份问题已经查完并且是反的：`docs/porting/migration.md:162-163` 要求
+保留 `runtime_identifiers` 记录的源文件名、运行时类名与 bundle ID，而 catalog 给 ShengUfs 记的正是
+`NativeUfs` / `NativeUfs.cpp` / `org.blu-sharky.NativeUfs`，所以留着 sheng 的 bundle 标识才是合规做法，
+改掉它反而是移植错误。剩下的是真机里程碑，按 `docs/porting/ufs.md` 的顺序：寄存器 → DMA 与命令 →
+已知块 → 根 → 持久化。
 
 ## FD 里到底有没有模块，以及 x0 的去向（2026-11-06）
 

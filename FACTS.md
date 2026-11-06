@@ -1583,6 +1583,11 @@ the two are byte-identical, does it **after** the board-value read-back so a bui
 check never reaches the link path, and deletes both copies under `--clean`. Current artifact:
 `4b10ad446f132b96fb102454ea6a37075d2f6bffb41c44ab0a2ade1be0803090`, 513,400 bytes, at both paths.
 
+> Superseded at 09:20 by the section further down: once `ShengUfs` is a selected component whose
+> source `feeds.toml` pins to `package/ufs`, the catalog recipe writes that slot itself, so the
+> board script stopped installing - two writers of one link path is how a stale archive survives.
+> The rest of this paragraph still holds: the slot is named by the build script, not by the board.
+
 Nothing links it yet, and that is the choice: `CONFIG_XNU_NATIVE_UFS` stays "not set" in
 `configs/odin_defconfig` and `[kernel] archives` stays absent until the driver has read a known block
 back. What enabling it takes is now named rather than guessed, and one of the four is already done:
@@ -1670,6 +1675,65 @@ mechanism this port already proved for storage: one board recipe, one link slot
 read-back of the board values before the archive is installed. Nothing is selected for GPU: the three
 nodes are `status = "disabled"` in `sm8350.dtsi`, no GPU archive exists, and the GX domain has still
 never been brought up on this port.
+
+## The storage driver is selected the way the docs select it, and the identity question was already answered on paper (2026-11-06, 09:05-09:25)
+
+The last host-side item blocking storage selection was written as "the inherited
+`org.blu-sharky.NativeUfs` bundle identity, whose matching rules this port should not discover by
+booting". It did not need booting, and it did not need guessing: the rule is in the docs, and it says
+the opposite of what the note implied.
+
+- `docs/porting/migration.md:162-163` - "Keep the source filenames, runtime classes, bundle IDs,
+  plugin filenames, exported symbols, and protocol IDs recorded in `runtime_identifiers`", and the
+  catalog records exactly those three for the component:
+  `ShengUfs.runtime_identifiers = ["NativeUfs", "NativeUfs.cpp", "org.blu-sharky.NativeUfs"]`
+  (`components.toml:137,141`). So the `Info.plist` still carrying sheng's bundle identifier is the
+  requirement being met, not a defect waiting to be fixed. Renaming it would be the porting error.
+- `docs/porting/ufs.md` names the official implementation as ShengUfs "with runtime class `NativeUfs`"
+  and its Configuration section says to select "the matching storage component in the complete
+  `[components] include` array", because "the component source is pinned in the device repository".
+- `docs/porting/device-repository.md` closes it: "Board driver submodules belong to the device
+  repository. sheng pins ShengUfs, ShengHidInput, ShengNovatekTouch and ShengPreflight there."
+
+So the fork went in under the catalog identity rather than beside it. `feeds.toml` now carries a
+`[[source]] kind = "driver" name = "ShengUfs" local = "package/ufs"` entry (relative paths resolve from
+the file that contains them, and `unixnu fetch` is not involved for a local module), and
+`board.toml [components] include` gained the eighth name. Measured, not assumed:
+
+```
+tree/drivers/ShengUfs -> /Users/.../UniXNU-odin/package/ufs     (a link, so identity is by construction)
+status --json: {"name": "ShengUfs", "origin": "local (feeds)", "local": true,
+                "revision": "a09bc3ae29363a2aa12c8203d1955b35bd87bfb4", "pin": null}
+```
+
+Two things fell out of that which are worth keeping because they change how this board is built.
+
+`[kernel] archives` being absent does not mean "nothing is built". `archive_plan()` in
+`scripts/unixnu/kernel.py:126-129` treats a missing `component:` entry as implicit and adds every
+selected component whose catalog spec has a `build` at `build_stage = "kernel"` - which is the real
+explanation for `logs/component-ArmCpu.log` and its two siblings, and it means the board recipe never
+had to be named anywhere. Running the catalog recipe on the pinned source now builds odin's driver
+exactly as the pipeline would: `ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed`,
+513,480-byte `build/sheng-ufs/libShengUfs.a` holding `NativeUfs.o`, 54 `NativeUfs` symbols with
+`__ZN9NativeUfs10gMetaClassE` and `__ZN9NativeUfs12adoptAndReadEj` both defined.
+
+And the board recipe stopped installing into that path. Its slot copy existed because
+`docs/porting/drivers.md` step 4 warns that an archive nothing links is a driver that is never in the
+kernel - true when only `build-odin-ufs.py` could produce odin's object. Once the component is
+selected, the pipeline writes the same path from the same file, so keeping the second writer would
+only mean two digests and two naming conventions for one link slot. `build-odin-ufs.py` is now the
+standalone check: compile, audit, and read the board values back (`0xE0`, AXI `0x77010`, AHB
+`0x77018`, `0x01d84000ULL`, `0x01d87000ULL`, the two unobtained registers as `0u`).
+
+One more honesty note, from the same run: rebuilding unchanged source through the same recipe changed
+`build/odin-ufs/libOdinUfs.a` from `130b09aa…` to `007aa5f0…`, because `ar` records timestamps. So the
+archive digest identifies a build instance, exactly like the firmware FD's does, and is not a content
+check - which is why the value read-back, not the digest, is what the recipe trusts.
+
+What did not change: `CONFIG_XNU_NATIVE_UFS` is still unset, `native-ufs-root=1` is still absent, the
+payload's Data seed is still absent, and both v10 images are still byte-identical to the ones that
+were booted at 08:25. Selection here means "this is what a build produces", and the kernel still does
+not force-load the driver until the unit reads a known block back.
 
 ## Still required, and why nothing was invented for them
 
