@@ -24,6 +24,8 @@ cc -std=c11 -Wall -Wextra -Werror -o "$out/gpu-power-tests" \
 cc -std=c11 -Wall -Wextra -Werror -o "$out/power-tests" \
    "$here/OdinPowerBoard.c" "$here/OdinPowerBoardTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/gpu-pm4-tests" "$here/OdinGpuPm4.c" "$here/OdinGpuPm4Tests.c"
+cc -std=c11 -Wall -Wextra -Werror -I "$here" -o "$out/gpu-binding-tests" \
+   "$here/OdinGpuBinding.c" "$here/OdinGpuBindingTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-transport-tests" \
    "$here/OdinUfsTransport.c" "$here/OdinUfsTransportTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-smmu-tests" \
@@ -46,6 +48,7 @@ run touch-report   "$out/otr-tests"
 run touch-pipeline "$out/otp-tests"
 run display-bl     "$out/bl-tests"
 run gpu-pm4        "$out/gpu-pm4-tests"
+run gpu-binding    "$out/gpu-binding-tests"
 run power-board    "$out/power-tests"
 run gpu-power      "$out/gpu-power-tests"
 run ufs-transport  "$out/ufs-transport-tests"

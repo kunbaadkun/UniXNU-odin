@@ -1602,6 +1602,75 @@ in: as `tree/scripts/build-odin-ufs.py` with `cwd=tree` and `$UNIXNU_DEVICE` set
 `build_archives()` does, and from the device repository with no environment at all, where the tree is
 found by globbing `UniXNU/out/*/*/odin/tree` rather than by hardcoding an OS profile.
 
+## What the catalog GPU driver would actually do on odin (2026-11-06, 08:50)
+
+The unit stayed off USB, so the GPU inventory went first - it is the one area whose blocker had been
+described as "the addresses differ" without ever being checked against the driver. Read the driver
+first-hand (`UniXNU/drivers/Adreno740` at `a9a2cbb43b89d672e2921e19721a6438b738b17f`, 30 `.cpp` and 31
+headers) and the answer is different from what was assumed, in both directions.
+
+Addresses are not the blocker. The driver takes every window from the device tree rather than from a
+constant: `NativeAdrenoService.cpp` parses the provider's `reg` (`NativeAdrenoBoard::parseReg`,
+`#address-cells`/`#size-cells` honored, `count < 2` refused), and the GMU half reads its bases from a
+`NativeAdrenoGmuService` node - `gmu_windows[index].base = node->windowAddress(index)` - with the
+comment "the GMU node publishes its bases so no DT phandle resolution is needed". So a board with the
+right names and the right window list needs no address change at all.
+
+Names and the GMU layer are. Three facts, each from a file rather than from inference:
+
+- both probe filters are substring tests over the raw `compatible` block - `advertisesAdreno()` looks
+  for `"qcom,adreno"` (line 105) and `advertisesGmu()` for `"qcom,adreno-gmu"` (line 25) - and this
+  board's a6xx nodes carry `compatible = "qcom,kgsl-3d0"` and `compatible = "qcom,gpu-gmu"`. Both fail
+  both needles, which is the safe direction of failure.
+- the unsafe direction is the third graphics node. `"qcom,adreno"` is a substring of
+  `"qcom,adreno-smmu"`, which this port's own `sm8350.dtsi` publishes on `iommu@3da0000` with exactly
+  two windows - the count the driver's `count < 2` check asks for. Bind that and `maps_[0]` is the SMMU
+  global block, `RBBM_STATUS` at 0x840 sits well inside its 128 KiB, and nothing faults. A driver for
+  this board has to match compatible *elements*, not bytes.
+- the window shapes genuinely differ, so the a7xx list cannot be reused. An applied a7xx tree
+  (`Mu-Silicium/Resources/DTBs/gts9wifi.dts:2540-2543`) gives the gmu node three windows - `gmu`
+  0x3d6a000/0x35000, `rscc` 0x3d50000/0x10000, `gmu_pdc` 0xb280000/0x10000 - and the driver binds its
+  five-window adapter only when the node publishes three or more. On this unit's applied tree
+  (`facts/live-dtb.dts`, `qcom,gmu@3d69000`) the same node has two: `kgsl_gmu_reg` 0x3d6a000/**0x34000**
+  and `kgsl_gmu_pdc_cfg` **0xb290000**/0x10000, because RSCC belongs to the GPU node at a6xx
+  (`rscc` is window index 2 of `qcom,kgsl-3d0@3d00000`, 0x3de0000/0x10000). Hand the CM3 loader the
+  a7xx list and it maps an RSCC the node does not have, at the wrong base.
+- the sheng coupling is narrower than it looked and still decisive: 6 of 61 files mention `Sheng` and
+  3 include `ShengGmu.h` (`NativeAdrenoService.cpp`, `NativeAdrenoGmuConfig.h`,
+  `NativeAdrenoGmuPlatform.h`), and `ShengGmu.h` is not anywhere in this workspace - it lives in
+  `Sm8550Platform` (`kits/Sm8550Platform`, `UniXNU-sm8550-common.git`, `source_files = ShengGmu.c,
+  ShengGpuSmmu.c, ShengGmuCommandDb.c`), which the catalog lists as this driver's first dependency and
+  which odin does not select. The GPU service, client, ring, memory, context and command paths - the
+  other 24 translation units - do not name sheng at all.
+
+That is now a test rather than a note: `package/OdinGpuBinding.{h,c}` plus
+`package/OdinGpuBindingTests.c`, suite `gpu-binding` (seventeen suites in `run-tests.sh`). It pins the
+seven a6xx GPU windows and the two GMU windows with names and sizes, exports the four this port actually
+publishes - the last three stay out for the `arm-io` 16 MiB alignment reason already written in
+`sm8350.dtsi` - asserts both a7xx needles refuse this board's GPU and GMU compatibles, asserts the
+substring rule *accepts* the SMMU block while an element matcher refuses it, and asserts the two
+generations disagree about where RSCC lives, how big the GMU block is and which PDC base is right.
+
+Two stale names went out of the overlay with it. The DSDT's GPU0 preamble said the register block is
+addressed as `OG_GPU_BASE` - the macro is `OGP_GPU_BASE` - and that "the votes are written directly by
+`package/OdinGpuPower.c` at 0x3d90000", a file that does not exist. What exists is
+`package/OdinGpuPowerBoard.h`, which names GPUCC as one of its own five windows (`OGP_W_GPUCC`) and
+waits for a caller that has mapped it, so the reason GPUCC is not declared under another device's id is
+now stated as "nothing maps it yet" instead of citing a file. Comment-only: `check-odin-dsdt.py
+--require` still reports 16 devices, 18 register windows and 5 interrupts verified, and recompiling the
+table reproduces it byte for byte; `sync-odin-uefi.py` named exactly `DSDT.asl` as the drifted file and
+installed 1 of 22.
+
+What this changes in the plan: the odin GPU route is its own a6xx component, not `Adreno740` with its
+two needles edited - the catalog's own `AGENTS.md` says to preserve runtime classes, bundle names and
+exported symbols of a catalog component, and the cold start underneath those three files is a7xx HFI
+while a6xx GMU bring-up is a different sequence (`a6xx_gmu.c`). What carries over unchanged is the
+mechanism this port already proved for storage: one board recipe, one link slot
+(`build/adreno740/libAdreno740.a`, named by `build-xnu-4k-baseline.sh` for `XNU_NATIVE_ADRENO`), and
+read-back of the board values before the archive is installed. Nothing is selected for GPU: the three
+nodes are `status = "disabled"` in `sm8350.dtsi`, no GPU archive exists, and the GX domain has still
+never been brought up on this port.
+
 ## Still required, and why nothing was invented for them
 
 
@@ -1650,12 +1719,13 @@ found by globbing `UniXNU/out/*/*/odin/tree` rather than by hardcoding an OS pro
 
 ## Verification actually run
 
-The whole host suite is one command; it builds and runs all eight files:
+The whole host suite is one command; it builds and runs every suite in `package/`:
 
 ```sh
 sh package/run-tests.sh
-# board-facts touch-bus fts-protocol clocks reservations touch-report ufs-transport ufs-smmu
-#   ... all checks passed        (exit 0)
+# board-facts touch-bus fts-protocol clocks reservations touch-report touch-pipeline display-bl
+# gpu-pm4 gpu-binding power-board gpu-power ufs-transport ufs-smmu ufs-gcc boot-trace uefi-sync
+#   ... all checks passed        (exit 0, seventeen suites)
 ```
 
 ```sh

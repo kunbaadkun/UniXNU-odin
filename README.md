@@ -40,7 +40,8 @@
 | 触摸管线/上报 | `OdinTouchPipeline.c`、`OdinTouchReport.c` | 通过 | 未验证 | 屏幕方向需实测 |
 | GPU PM4 构造 | `OdinGpuPm4.c` | 通过 | 未验证 | 真实 ringbuffer 提交 |
 | GPU 电源与时钟 | `OdinGpuPowerBoard.c` | 通过 | 未验证 | GDSC 切换后实测读数 |
-| GPU GMU 启动 | 未开始 | — | — | 任务 13：`a6xx_gmu.c` 序列 |
+| GPU 绑定差异 | `OdinGpuBinding.c` | 通过 | 不适用（纯主机对照） | catalog 的 `Adreno740` 在 odin 上谁都不绑：它的两处探测是 compatible 子串匹配（要 `qcom,adreno`／`qcom,adreno-gmu`），本机 a6xx 节点写的是 `qcom,kgsl-3d0`／`qcom,gpu-gmu`；反过来 `qcom,adreno` 会命中 `qcom,adreno-smmu`，而那个节点正好带驱动要求的 2 个窗口，0x840 读进去不报错。窗口形状也不同：a7xx GMU 节点 3 个窗口（含 rscc 0x3d50000、pdc 0xb280000），本机 2 个（rscc 在 GPU 节点窗口 2＝0x3de0000，pdc 0xb290000）。路线是本板自己的 a6xx 组件，不是改 catalog 驱动的探测串 |
+| GPU GMU 启动 | 未开始 | — | — | 任务 13：`a6xx_gmu.c` 序列，前置是 ZAP/logos/OOBP 厂商固件（不在仓库里）与首次只读上电实测 |
 | 固件 ACPI | `uefi-odin/ACPI` | 已编入 FD | 未验证 | 表本体已在 `FVMAIN.Fv` 中逐字节命中；`_STA`/中断实机待测 |
 | 网络 | 未开始 | — | — | QCA6490 走 PCIe0；组件不存在 |
 | 音频 | 未开始 | — | — | 不在首启里程碑 |
@@ -88,6 +89,7 @@ sh package/run-tests.sh
 | `touch-pipeline` | 上电顺序、`A0` 扫描模式、批量事件与重初始化 |
 | `display-bl` | 0x51 两字节序、反相 DBV、首帧延迟、范围检查 |
 | `gpu-pm4` | type-3/4/7 编码、保护模式配对、ME_INIT 长度 |
+| `gpu-binding` | a6xx 与 a7xx 的 GPU/GMU 设备树绑定对照：本机七个 GPU 窗口与两个 GMU 窗口的名字和大小、catalog 驱动两处子串探测都拒绝本板节点、`qcom,adreno` 子串会接受 GPU SMMU 的 compatible 块而逐元素匹配拒绝、两代 GMU 的 rscc 归属／pdc 基址／块大小不一致 |
 | `power-board` | 8 条电源轨、父轨约束、面板 k8 序列 |
 | `gpu-power` | 分阶段上电、投票位、GDSC 状态判定 |
 | `ufs-transport` | UTRD 字段、响应头、adopt 顺序、失败隔离 |
@@ -106,7 +108,7 @@ sh package/run-tests.sh
 | `root_match_volume_uuid` | 已设（04769D26…） | 已满足：IPSW 的 System 卷 | `board.toml [payload.adt]` |
 | `boot-manifest-hash` | 已设（开发期 SHA-384） | 生产切到 `CONFIG_XNU_OWNER_BOOT_MANIFEST` | `board.toml [adt.chosen.bytes]` |
 | `CONFIG_XNU_NATIVE_UFS` | 未设 | 之前记的「本机做不到」已在 2026-11-06 08:00 撤回：odin 这台机器**有**源码构建产物（`tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/` 528 MB、123 个 `.cpo.json`），今天已经为本板产出三个驱动归档（`libArmCpu.a`/`libArmDTPlatform.a`/`libSoftwareAES.a`，日志都是 `-Werror build and arm64-apple-ios17.0 object audit passed`），未改一字码的 SM8550 存储驱动也在同一棵树里编过（`libShengUfs.a` 514112 B）。真正的缺口是把 SM8550 的基址/GCC 分支号/SMMU 流 ID/userdata 几何换成 odin 的（值都已在 `package/OdinUfs*.{c,h}` 钉好并做过主机测试），以及要真机才有资质 | `configs/odin_defconfig` |
-| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | 同一处更正：归档这条路是通的（`Adreno740` 的 `os_abi` 就写着 `ipados-17.7.11-21H461`）；剩下的是 A660 与 A740 的 GMU/PM4 差异与 odin 的电源轨，寄存器/时钟事实已在 `package/OdinGpuPower.c` 等主机测试里钉住 | `configs/odin_defconfig` |
+| `CONFIG_XNU_NATIVE_ADRENO` | 未设 | 归档这条路本身是通的（`Adreno740` 的 `os_abi` 就写着 `ipados-17.7.11-21H461`，链接槽由 `build-xnu-4k-baseline.sh` 定为 `build/adreno740/libAdreno740.a`）。2026-11-06 逐文件盘点之后，缺的不再是「A660 与 A740 有差异」这种说法：那个驱动的 compatible 探测是 a7xx 的子串、GMU 适配器要 3 个窗口的 a7xx 形状，而它的冷启动依赖 `Sm8550Platform` 的 `ShengGmu.h`（本工作区根本没有这个 kit），所以要的是本板自己的 a6xx 组件，不是改 catalog 驱动的名字。寄存器与时钟事实已在 `package/OdinGpuPowerBoard.h`、`package/OdinGpuBinding.h` 钉住 | `configs/odin_defconfig` |
 | `[userdata]` 几何 | 已填（2967552..61844474） | 2026-11-05 实测，重分区后需重测 | `board.toml` |
 
 运行期门控（任一不满足即拒绝，不会带病继续）：
