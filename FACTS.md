@@ -1415,6 +1415,49 @@ So the honest statement of the remaining work, in place of the wall:
   `build/sheng-ufs/` were then deleted from the generated tree, so nothing SM8550-shaped is left where a
   later build could read it as odin's; repeating the measurement is three clones and one command.
 
+## The substitution table the UFS port actually needs (2026-11-06, 08:10-08:25)
+
+Once the archive gate fell, the storage port became a concrete question: which of the reference
+driver's constants are architecture and which are SoC. Read from `ShengUfs@99d8bcd3` against
+`package/OdinClocks.h` and `package/OdinUfsBoard.h`, the answer is now pinned as
+`package/OdinUfsGcc.h` with a host suite over it (`ufs-gcc`, suite 16).
+
+| Branch | SM8550 enable (`GccUfs.h`) | SM8350 enable (`OdinClocks.h`) | |
+| --- | --- | --- | --- |
+| phy GDSC | `0x77004` | `0x77004` | same, and both are BCR + 4 |
+| axi | `0x77018` | `0x77010` | |
+| ahb | `0x77024` | `0x77018` | **the same offset means the other branch** |
+| tx_symbol0 | `0x77028` | `0x7701c` | |
+| rx_symbol0 | `0x7702c` | `0x77020` | |
+| unipro_core | `0x77068` | `0x7705c` | |
+| ice_core | `0x77074` | `0x77064` | |
+| rx_symbol1 | `0x770cc` | `0x770b8` | |
+| aggre axi | `0x770e4` | `0x770cc` | **and `0x770cc` is rx_symbol1 on SM8550** |
+| phy_aux | `0x770b0` | none obtained | not on the bring-up path, so it is 0 and named |
+| mem-phy GDSC | `0x9e000` | no such domain | refused rather than written blind |
+
+Two branch-enable offsets collide across generations (`0x77018`, `0x770cc`), and one SM8550
+branch-enable offset is an SM8350 **RCG** register: `0x77024` is `gcc_ufs_phy_ahb_clk`'s enable there
+and `gcc_ufs_phy_axi_rcg_clk`'s clock register here (`OG_UFS_PHY_AXI_RCG`, asserted in the suite).
+So the mistake this table prevents is not only programming the wrong clock - the wrong register is a
+different *kind* of block, and both read back a value that looks enabled. The suite asserts the
+count, each pair, and the RCG overlap separately, so a citation that turns out wrong fails by name.
+
+What is architecture and carries over unchanged: the UFSHCI offsets (`0x30` HCS, `0x34`, `0x58`
+doorbell, `0x50`/`0x54` request-list base, `0x60` run/stop, `0x38..0x48` UIC), the transfer buffer
+geometry (`4096` UCD, `+512` response, `+1024` PRDT, `8192` data, `131072` data max, hence 32 blocks
+per command), the SMMUv2 layout (`0x800` stream-match, `0xc00` context-bank, `0x1000`/`0x1800` CB
+registers) and the host window itself, `0x01d84000/0x3000` on both. Those are already transcribed in
+`OdinUfsBoard.h` and the transport suites, which is why the port's open part is this table plus the
+board policy (PHY window `0x01d87000/0xe10`, stream `0xE0` not `0x60`, userdata geometry from the
+device's own GPT).
+
+That is the whole remaining substance of task #15, and it is bounded: substitute these twelve numbers,
+keep the driver's own gates, then build it through the tree's `build-arm-driver.py` the way the SM8550
+source was just built. The qualification steps after that - known-block reads, root, persistence - are
+device steps and the unit is still unreachable; a driver that has only ever compiled sits below those
+milestones and will not be selected into an image until it has been read back.
+
 ## Still required, and why nothing was invented for them
 
 

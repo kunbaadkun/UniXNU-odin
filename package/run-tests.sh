@@ -28,6 +28,8 @@ cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-transport-tests" \
    "$here/OdinUfsTransport.c" "$here/OdinUfsTransportTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/ufs-smmu-tests" \
    "$here/OdinUfsSmmu.c" "$here/OdinUfsSmmuTests.c"
+cc -std=c11 -Wall -Wextra -Werror -include stdio.h -include string.h -I "$here" \
+   -o "$out/ufs-gcc-tests" "$here/OdinUfsGccTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/odin-clock-tests" \
    "$here/OdinClocks.c" "$here/OdinClocksTests.c"
 cc -std=c11 -Wall -Wextra -Werror -o "$out/otr-tests" \
@@ -48,6 +50,7 @@ run power-board    "$out/power-tests"
 run gpu-power      "$out/gpu-power-tests"
 run ufs-transport  "$out/ufs-transport-tests"
 run ufs-smmu       "$out/ufs-smmu-tests"
+run ufs-gcc        "$out/ufs-gcc-tests"
 run boot-trace     python3 "$here/../scripts/read-boot-trace.py" --self-test
 run uefi-sync      python3 "$here/../scripts/sync-odin-uefi.py" --self-test
 exit $status

@@ -92,6 +92,7 @@ sh package/run-tests.sh
 | `gpu-power` | 分阶段上电、投票位、GDSC 状态判定 |
 | `ufs-transport` | UTRD 字段、响应头、adopt 顺序、失败隔离 |
 | `ufs-smmu` | SMR/S2CR/CBAR 规划、接管复位、拒绝路径 |
+| `ufs-gcc` | `package/OdinUfsGcc.h` 的 SM8550→SM8350 时钟分支替换表：两处 enable 偏移跨代撞车（`0x77018`、`0x770cc`）、`0x77024` 在 SM8350 上是 RCG 而不是 enable、`phy_aux` 与 mem-phy GDSC 明确「没取到」而不是猜 |
 | `boot-trace` | `scripts/read-boot-trace.py` 的读回判定：ABL 消息顺序、`fdt handoff` 三种失败、缺 HOB 归因到预检第 7 条、`map=FREE-MEMORY` 的告警 |
 | `uefi-sync` | `scripts/sync-odin-uefi.py --self-test`：临时造一对 overlay/检出树，断言清单来自 overlay 的 Git 索引、`ACPI/Platforms`→`Silicium-ACPI/Platforms` 映射、`README.md`/`.gitignore` 不被装、漂移逐字节检出、装第二次是空操作、`$UNIXNU_UEFI` 指错就拒收 |
 
@@ -134,7 +135,7 @@ sh package/run-tests.sh
 
 | 目的 | 命令 | 期望 |
 | --- | --- | --- |
-| 主机测试 | `sh package/run-tests.sh` | 15 行 `all checks passed` / `all assertions passed` |
+| 主机测试 | `sh package/run-tests.sh` | 16 行 `all checks passed` / `all assertions passed` |
 | CI 主机测试 | `.github/workflows/host-tests.yml` | 每次 push 重跑同一套件 |
 | 移植记录 | `python3.13 ../UniXNU/scripts/porting-record.py check --device .` | `odin: 13 structured areas checked` |
 | 结构预检 | `scripts/package.sh --check --os ipados-17.7.11-21H461` | `check done: 61 patches`（`example` 已解除，不再需要临时副本抬标志；这一步要用 `PATH` 里有 3.11+ 的 `python3`，本机是 `/tmp/py313bin/python3 -> python3.13`） |
