@@ -119,7 +119,7 @@ evidence = [
 [[area]]
 id = "storage"
 status = "host-verified"
-components = []
+components = ["VerifiedRoot", "VirtioMmioBlock"]
 paths = ["drivers/ShengUfs", "package/OdinUfsBoard.h", "package/OdinUfsTransport.h", "package/OdinUfsTransport.c", "package/OdinUfsGcc.h", "package/OdinUfsGccTests.c", "package/ufs/NativeUfs.cpp", "package/ufs/GccUfs.h", "package/ufs/README.md", "package/OdinUfsSmmu.h", "package/OdinUfsSmmu.c", "package/OdinUfsTransportTests.c", "package/OdinUfsSmmuTests.c", "scripts/*ufs*", "scripts/*storage*", "scripts/*userdata*", "scripts/*root*"]
 inputs = ["Controller, PHY, clocks, reset and power, SMMU, DMA, handoff, storage layout and OS interface, each with a source and an owner (docs/porting/ufs.md hardware inventory)."]
 configuration = ["board.toml [userdata] now carries the measured geometry: first_lba 2967552, last_lba 61844474, lba_bytes 4096, with the OS and Cryptex1,SystemOS windows.", "dts/odin.dts inherits the exported ufshc and ufsphy nodes from sm8350.dtsi; both windows align inside a non-zero 16 MiB arm-io base, so unlike the touch engine the storage driver can live in the kernel.", "configs/odin_defconfig leaves CONFIG_XNU_NATIVE_UFS unset until a SM8350 storage component exists; native-ufs-root=1 is added with it, never before."]

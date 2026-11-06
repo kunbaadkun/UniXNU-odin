@@ -1587,11 +1587,20 @@ Nothing links it yet, and that is the choice: `CONFIG_XNU_NATIVE_UFS` stays "not
 `configs/odin_defconfig` and `[kernel] archives` stays absent until the driver has read a known block
 back. What enabling it takes is now named rather than guessed, and one of the four is already done:
 `CONFIG_XNU_BUILD_ARCHIVES=y` is on for odin already (resolved in
-`out/odin/ipados-17.7.11-21H461/odin/.config` line 1, from the SoC feed's config, not from
+`out/odin/ipados-17.7.11-21H461/odin/.config` line 1, from the arch profile's
+`UniXNU/profiles/arch/arm64/configs/common.config` line 1, pulled in by
+`[kernel] config_fragments = ["arch:configs/common.config", …]`, not from
 `configs/odin_defconfig`) - which is also why `logs/component-ArmCpu.log` and its two siblings exist.
 What is left is the recipe command in `[kernel] archives`, `CONFIG_XNU_NATIVE_UFS=y`, and
-`VerifiedRoot`/`VirtioMmioBlock` arriving as selected components instead of the copied directories
-the recipe had to be pointed at today.
+and `VerifiedRoot`/`VirtioMmioBlock` as selected components - which is now how it works, and was
+measured rather than assumed: adding them to `[components] include` and re-running
+`./unixnu tree -D ../UniXNU-odin --os ipados-17.7.11-21H461` assembled `kits/VerifiedRoot/include/
+verified_root.h` and `drivers/VirtioMmioBlock/` into the tree from the shared repository's own `base`
+modules (`status` lists both as `base`, not `git pinned`), after deleting the hand-copied directories
+first. The recipe then builds from a tree it did not prepare by hand, in both shapes it can be invoked
+in: as `tree/scripts/build-odin-ufs.py` with `cwd=tree` and `$UNIXNU_DEVICE` set, which is what
+`build_archives()` does, and from the device repository with no environment at all, where the tree is
+found by globbing `UniXNU/out/*/*/odin/tree` rather than by hardcoding an OS profile.
 
 ## Still required, and why nothing was invented for them
 

@@ -27,8 +27,13 @@ kit = "odin"
 # SoC-neutral implementations only. SM8550-scoped components (Adreno740, Sm8550Platform,
 # ShengUfs, ShengNovatekTouch, Ath12kWifi) are absent on purpose: the odin touch controller is
 # FocalTech over SPI and the Wi-Fi block is not WCN7850, so neither matches. See FACTS.md.
+# VerifiedRoot and VirtioMmioBlock are the compile inputs package/ufs/NativeUfs.cpp includes
+# (verified_root.h, and the block transport its read policy is written against) - they are
+# dependencies of the storage driver, not board drivers for odin, so they are selected without
+# appearing in [kernel] archives, which stays absent until the unit reads a known block back.
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot"]
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
+           "VerifiedRoot", "VirtioMmioBlock"]
 
 [kernel]
 defconfig = "odin_defconfig"

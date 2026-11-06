@@ -37,8 +37,17 @@ args = parser.parse_args()
 
 
 def find_tree():
-    """The build tree is the one with the compile records, not the one the script was copied from."""
-    candidates = [args.tree, os.environ.get('UNIXNU_TREE'), Path.cwd(), None]
+    """The build tree is the one with the compile records, not the one the script was copied from.
+
+    build_archives() runs this recipe with cwd set to the assembled tree, which is the normal case.
+    The other shape is a person running it from the device repository, where the tree is reachable
+    as UniXNU/out/<device>/<os>/<device>/tree - found by globbing rather than by hardcoding the OS
+    profile, so it keeps working when odin moves to another build.
+    """
+    device = Path(os.environ.get('UNIXNU_DEVICE') or Path(__file__).resolve().parents[1])
+    candidates = [args.tree, os.environ.get('UNIXNU_TREE'), Path.cwd(),
+                  *sorted((device.parent / 'UniXNU' / 'out').glob(f'*/*/{device.name}/tree')),
+                  *sorted((device.parent / 'UniXNU' / 'out').glob('*/*/*/tree'))]
     for candidate in candidates:
         if candidate and (Path(candidate) / 'build/xnu/ios-obj').is_dir():
             return Path(candidate)
