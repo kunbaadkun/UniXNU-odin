@@ -36,12 +36,11 @@ kit = "odin"
 # ShengUfs is selected under its catalog identity, and feeds.toml pins its source to this board's
 # own fork, so the reference recipe compiles odin's constants (docs/porting/ufs.md "Configuration":
 # the storage component is selected in the complete include array; docs/porting/drivers.md step 5:
-# the component ID goes in [components] include and its recipe runs from the catalog). With
-# [kernel] archives absent, scripts/unixnu/kernel.py's archive_plan() treats that as implicit and
-# builds every selected kernel-stage component - which is why libArmCpu.a, libArmDTPlatform.a and
-# libSoftwareAES.a appear without any archives entry. Selection stops at the archive: the kernel only
-# force-loads it when CONFIG_XNU_NATIVE_UFS is set, and it is not, so this changes what builds, not
-# what boots.
+# the component ID goes in [components] include and its recipe runs from the catalog).
+# The archive that the kernel link reads is produced by the catalog recipe, not by this repository's
+# script: kernel.archive_plan() builds every component listed in [kernel] archives below, and
+# selection stops there - the kernel only force-loads it when CONFIG_XNU_NATIVE_UFS is set, and it is
+# not, so this changes what builds, not what boots.
 # RamBlock is the other half of storage and the same kind of measurement: docs/porting/drivers.md
 # lists the storage family as ShengUfs, RamBlock, VirtioMmioBlock and VerifiedRoot, and it is
 # drivers/RamBlock that calls the driver's weak-imported native_ufs_store_* exports - it sizes and
@@ -56,6 +55,33 @@ include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
 defconfig = "odin_defconfig"
 config_fragments = ["arch:configs/common.config", "soc:configs/sm8350.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+# Arrays replace inherited arrays, so this is profiles/arch/arm64/profile.toml's list verbatim with
+# the storage family appended in dependency order - and the reason it had to be written out here is a
+# refusal, not a preference: archive_plan() computes the components that need an entry from the
+# selection (any spec with a build at build_stage = "kernel") and stops with "[kernel] archives needs
+# component entries for: RamBlock, ShengUfs, VirtioMmioBlock" when a selected one has no position.
+# VirtioMmioBlock is in that list because it is ShengUfs's catalog dependency and dependencies are
+# resolved the same way; VerifiedRoot is not, because its spec is build_stage = "embedded" with no
+# build, so it contributes headers only.
+# That error was the first sign that selecting those three had never been carried through a kernel
+# build; the archived records' claim that an absent array meant "everything selected gets built" was
+# wrong, because the arch profile supplies the eight entries above and they are explicit.
+# The cost of restating the list is drift: if the arm64 profile later gains a recipe, odin's copy
+# would silently omit it, and nothing here catches that - only a build that fails to link an
+# expected archive does.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-mockfs-fixture.py",
+  "build-libpthread-kernel.py",
+  "component:VirtioMmioBlock",
+  "component:ShengUfs",
+  "component:RamBlock",
+]
 
 [device_tree]
 source = "device:dts/odin.dts"

@@ -265,27 +265,64 @@ cd UniXNU-odin && UNIXNU_TREE=../UniXNU/out/odin/ipados-17.7.11-21H461/odin/tree
 `[[source]] kind = "driver" name = "ShengUfs" local = "package/ufs"` 把它的源码钉在本仓（文档原话：
 「板级驱动子模块属于设备仓库，sheng 在那里钉 ShengUfs、ShengHidInput、ShengNovatekTouch、ShengPreflight」），
 于是装配出来的树里 `drivers/ShengUfs` 是指向 `package/ufs` 的符号链接，`unixnu status` 报
-`origin: local (feeds)`、revision 是本仓 commit。`[kernel] archives` 一个字都没写也没关系：
-`scripts/unixnu/kernel.py:126-129` 把「没有 component: 条目」当作隐含，会为所有 `build_stage = "kernel"`
-的选中组件跑 catalog 配方，所以 `build-arm-driver.py ShengUfs` 自己就产出那个槽（513480 字节，
-`ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed`）。这也是 `libArmCpu.a`
-那三个归档一直没有 archives 条目却被编出来的真正原因——之前把它解释成「空 = 什么都不编」是错的。
-顺带一条同类更正：同一份源码重跑同一配方，`libOdinUfs.a` 的 sha256 从 `130b09aa…` 变成 `007aa5f0…`，
-因为 `ar` 记时间戳——归档摘要和 FD 摘要一样只是「哪一次构建」的标识，不是内容校验，内容校验是上面那段读回。
+`origin: local (feeds)`、revision 是本仓 commit。链接计划要显式写出位置：`scripts/unixnu/kernel.py`
+的 `archive_plan()` 看的是合并后的板级表，而 `profiles/arch/arm64/profile.toml` 自带八条 `archives`
+条目（TOML 的数组是替换而不是追加），所以 `explicit = True`——任何被选中、且有 `build_stage = "kernel"`
+配方的组件都必须在表里有一个位置，否则内核步骤在编译任何东西之前就停下：
+
+```
+unixnu: [kernel] archives needs component entries for: RamBlock, ShengUfs, VirtioMmioBlock
+```
+
+本板的 `archives` 因此逐字抄了 arch profile 那八条，再按依赖顺序补上这三项。代价也说清楚：抄来的清单
+会和未来的 arch profile 静默漂移，这里没有东西能拦住它，只有「该出现的归档没链进去」那次构建失败会暴露。
+（早先这里写的是「不写 archives 也没关系，空 = 隐含编所有选中组件」，`libArmCpu.a` 那三个归档就是这么来的
+——那句话是错的：它们被编出来是因为继承的八条里点名了它们。）顺带一条同类更正：同一份源码重跑同一配方，
+`libOdinUfs.a` 的 sha256 从 `130b09aa…` 变成 `007aa5f0…`，因为 `ar` 记时间戳——归档摘要和 FD 摘要一样
+只是「哪一次构建」的标识，不是内容校验，内容校验是上面那段读回。
 
 **没链接它，但也没回避它。** `configs/odin_defconfig` 里 `CONFIG_XNU_NATIVE_UFS` 仍未设、
 `native-ufs-root=1` 仍未加、`[payload]` 的 Data seed 仍缺，`kernel.macho` 与 `/tmp/odin-*-v10.img`
 和编驱动之前逐字节相同（`860d63a4…`／`673a93a1…`）；原因写在 FACTS：一个请求列表停住就 `panic()` 的驱动，
-在机主日常手机上没跑过之前不该进镜像。启用只剩两处编辑加一个 seed，而且三者一起进或都不进。
+在机主日常手机上没跑过之前不该进镜像。
+
+原先记成「启用只剩两处编辑加一个 seed」，2026-11-06 把开关真的打开跑了一次内核构建（defconfig 事先备份、
+`kernel.macho`/`kernel.json` 先做快照，事后原样还原），结论撤回：启用是一条链接链。`-force_load` 之后
+`ld` 拒了七个符号——`_verified_root_key`、`_verified_root_policies`、`_verified_root_policy_count`、
+`_vr_open`、`_vr_verify_block`、`_vr_xnu_crypto`（都是强未定义外部）和 `_boot_progress_poll`
+（`nm -m` 报 `(undefined) weak external`，这个链接照样拒它，「声明为 weak 就会绑成 null」不成立）。两组
+各有明确的提供者，而两个都不是 odin 今天的状态：
+
+- 六个 `vr_*` 属于 `build/verified-root-xnu/libVerifiedRootProbe.a`，由 `scripts/build-verified-root-probe.py`
+  编 `kits/VerifiedRoot/src/verified_root.c` 与 `adapters/xnu_crypto.c`；把它加进计划、设上 flag 之后确实
+  往下走了一步，停在下一层：那个脚本读 `build/verified-root-systemos/verification.json`，也就是**所选根卷的
+  verified-root policy bundle**，是 payload/userdata 的产物。存储路径的加密半边因此卡在「还没有根策略」这件事上。
+- `_boot_progress_poll` 在本工作区没有提供者。`patches/xnu/zzz-boot-progress.patch` 只在
+  `#if XNU_BOOT_PROGRESS` 下*声明*这套 API，定义属于设备仓库——兄弟记录把它列成本板文件
+  （ishtar、sheng 的 `paths` 里有 `package/BootProgress.c` 与 `scripts/build-boot-progress.py`），
+  而这里 `grep` 遍全工作区也找不到那个脚本。想用它还要连开三个 flag（`XNU_NATIVE_UFS=1`、
+  `XNU_OWNER_ROOT_AUDIT=1`、`XNU_SOURCE_CORECRYPTO14=1`，见 `build-xnu-4k-baseline.sh:82-88`）。
+  面板在显示栈起来之前什么都看不见，这块板对此已经做过取舍（`[payload]` 那节），所以不会靠临时造一个
+  进度写入器来蒙过链接。
+
+于是链是这样的（`CONFIG_XNU_NATIVE_RAM_BLOCK=y` 那条支已经满足：它要 `XNU_NATIVE_AES=1`，odin 解析后的
+`.config` 第 6 行就是，而 RamBlock 归档已按 catalog 配方编好、六个弱导入与 odin 的六个定义差集为空）：
+
+```
+CONFIG_XNU_NATIVE_UFS=y ─┬─ libVerifiedRootProbe.a ─ 需要所选根的 verified-root policy bundle（还没有）
+                         └─ libBootProgress.a ─ package/BootProgress.c + scripts/build-boot-progress.py（本板没有）
+```
+
 原先记成「待查」的 `Info.plist` 身份问题已经查完并且是反的：`docs/porting/migration.md:162-163` 要求
 保留 `runtime_identifiers` 记录的源文件名、运行时类名与 bundle ID，而 catalog 给 ShengUfs 记的正是
 `NativeUfs` / `NativeUfs.cpp` / `org.blu-sharky.NativeUfs`，所以留着 sheng 的 bundle 标识才是合规做法，
-改掉它反而是移植错误。剩下的是真机里程碑，按 `docs/porting/ufs.md` 的顺序：寄存器 → DMA 与命令 →
-已知块 → 根 → 持久化。
+改掉它反而是移植错误。真机里程碑排在链之后而不是与它并行：不含这个驱动的内核镜像根本跑不到它们——
+按 `docs/porting/ufs.md` 的顺序是寄存器 → DMA 与命令 → 已知块 → 根 → 持久化。
 
 ## Data 与日志窗口从哪来（2026-11-06 09:45）
 
-启用清单不再靠猜，成员都是从代码里读出来的：
+启用清单的成员都是从代码里读出来的，不是抄别的板子；但上一节的实测把它们排在链接链之后：这张表说的是
+「链通了以后要设什么」，不是「设完就能进镜像」。
 
 | 项 | 来源 | 本机取值 |
 | --- | --- | --- |

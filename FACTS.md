@@ -1712,7 +1712,17 @@ Two things fell out of that which are worth keeping because they change how this
 `scripts/unixnu/kernel.py:126-129` treats a missing `component:` entry as implicit and adds every
 selected component whose catalog spec has a `build` at `build_stage = "kernel"` - which is the real
 explanation for `logs/component-ArmCpu.log` and its two siblings, and it means the board recipe never
-had to be named anywhere. Running the catalog recipe on the pinned source now builds odin's driver
+had to be named anywhere.
+
+> Wrong, and corrected about twenty minutes later by the pipeline rather than by reading: the board's
+> absent array does not reach that implicit branch at all, because `ctx.board` is already merged with
+> `profiles/arch/arm64/profile.toml`, which supplies an **explicit** eight-entry `archives` list
+> containing `component:ArmDTPlatform`, `component:ArmCpu` and `component:SoftwareAES`. Those three
+> logs came from the profile's list. `explicit = True` then means "everything selected with a
+> kernel-stage recipe must have a position", so the moment ShengUfs, RamBlock and VirtioMmioBlock were
+> selected the kernel step refused with `[kernel] archives needs component entries for: RamBlock,
+> ShengUfs, VirtioMmioBlock` - which also says something about how recently anyone had run a kernel
+> build on this board. The fix and what the build then did are in the next section. Running the catalog recipe on the pinned source now builds odin's driver
 exactly as the pipeline would: `ShengUfs: -Werror build and arm64-apple-ios17.0 object audit passed`,
 513,480-byte `build/sheng-ufs/libShengUfs.a` holding `NativeUfs.o`, 54 `NativeUfs` symbols with
 `__ZN9NativeUfs10gMetaClassE` and `__ZN9NativeUfs12adoptAndReadEj` both defined.
@@ -1793,6 +1803,11 @@ through `--data-ramdisk`; and one fixed `sheng-log-reserve` chosen before the fi
 changed afterwards, because the store's address depends on it. Nothing in that list has been applied:
 the two v10 images still hash `860d63a4…` and `673a93a1…`.
 
+> Superseded at 09:55 by the section below, which turned those flags on instead of reasoning about
+> them: the list is real, but "host-verifiable" was not - the link refused seven symbols, so
+> enablement is a chain with two open ends (a root verified-root policy bundle and a boot-progress
+> provider) and the milestones sit behind it, not beside it.
+
 ## RamBlock is the Data side, and its contract with odin's storage archive closes symbol by symbol (2026-11-06, 09:45-10:00)
 
 `docs/porting/drivers.md` #2 lists the storage family as "ShengUfs, RamBlock, VirtioMmioBlock,
@@ -1836,6 +1851,110 @@ odin's resolved `.config` at all, `CONFIG_XNU_NATIVE_UFS` is still "not set", no
 passed, and the two v10 images were re-hashed after all of this and still read `860d63a4…` and
 `673a93a1…`. Selecting a component changes what the build produces; the link flags are what change
 what the phone boots, and those are still waiting on a known-block read.
+
+## What actually happens when odin's storage driver is linked into the kernel (2026-11-06, 09:55-10:15)
+
+Every previous section stopped one step short of the thing itself: the driver compiles, the archive
+lands in the slot, the flags stay off. So the flags were turned on **as an experiment** - defconfig
+copied aside, `kernel/kernel.macho` and `kernel/kernel.json` snapshotted with their digests - and the
+kernel was built. Three results, none of them what the record claimed.
+
+**1. `unixnu build kernel` refused before compiling anything.**
+
+```
+unixnu: [kernel] archives needs component entries for: RamBlock, ShengUfs, VirtioMmioBlock
+```
+
+The section above explained the missing entries as "absent means implicit, everything selected gets
+built". Wrong. `ctx.board` is already merged with `profiles/arch/arm64/profile.toml`, whose
+`archives` list names `component:ArmDTPlatform`, `component:ArmCpu` and `component:SoftwareAES`
+explicitly - `explicit = True`, so every selected kernel-stage component must have a position, and
+the three storage names had none. `board.toml` now states the arch profile's eight entries verbatim
+with `component:VirtioMmioBlock`, `component:ShengUfs`, `component:RamBlock` appended, which is what
+docs/porting/drivers.md step 5 means by "arrays replace inherited arrays". Two consequences worth
+saying plainly: `VirtioMmioBlock` had been selected since the morning and nothing had noticed,
+because no kernel build had run since; and copying the profile's list means odin's plan can drift
+from a future arch profile silently - the only guard is a link that misses an archive.
+
+Why those three names and not four: `required` is every selected spec with a `build` at
+`build_stage = "kernel"`, and dependencies are pulled in the same way, so `VirtioMmioBlock` needed a
+position because `components.toml` gives it one and lists it as `ShengUfs`'s first dependency, while
+`VerifiedRoot` did not, because its spec is `build_stage = "embedded"` with `build = []` and it
+contributes only `kits/VerifiedRoot/include/verified_root.h` to the compile.
+
+What the plan does *not* do, and this is the part the last section's "changes what builds, not what
+boots" was resting on without citing: `build_archives()` (`scripts/unixnu/kernel.py:140-167`) runs the ordered recipes
+and then only checks that any `*_ARCHIVE` value in `xnu_env` exists on disk - it never hands an
+archive to the link. Every `-force_load` sits behind its own flag in the baseline script
+(`:638-643` native-UFS, `:688-693` virtio-block, `:719-746` RAM block), so a plan entry is inert until
+the corresponding `CONFIG_` line is set. That is a code path, not a digest comparison, and it matters
+here because kernel digests move with every build (`4fc100be…` below is that effect), so byte equality
+could not have proven this on its own.
+
+**2. The link then failed on the driver's own imports, and the list is the finding.**
+
+```
+  "_verified_root_key", "_verified_root_policies", "_verified_root_policy_count",
+  "_vr_open", "_vr_verify_block", "_vr_xnu_crypto"   referenced from libShengUfs.a[2](NativeUfs.o)
+  "_boot_progress_poll"                              referenced from libShengUfs.a[2](NativeUfs.o)
+ld: symbol(s) not found for architecture arm64
+```
+
+`nm -m` puts the two groups in different categories: the six `vr_*`/`verified_root_*` are strong
+`(undefined) external`, while `boot_progress_poll` is `(undefined) weak external` - and the kernel
+link refuses the weak one too, so "it is declared weak, so it will bind to null" is not how this link
+behaves. Both groups have named providers, and neither provider is odin's today:
+
+- `build-verified-root-probe.py` compiles `kits/VerifiedRoot/src/verified_root.c` and
+  `adapters/xnu_crypto.c` into `build/verified-root-xnu/libVerifiedRootProbe.a`, which the baseline
+  script force-loads when `XNU_VERIFIED_ROOT_PROBE=1`. Adding it to the plan and setting the flag got
+  further and stopped one level down: the builder reads
+  `build/verified-root-systemos/verification.json` - the verified-root **policy bundle for the
+  selected root volume**, which is a payload/userdata product. So the crypto half of the storage path
+  is gated on having a root policy, i.e. on the same root work that is still ahead.
+- `boot_progress_poll` has no provider in this checkout at all. The kernel patch
+  `patches/xnu/zzz-boot-progress.patch` only *declares* the API behind
+  `#if XNU_BOOT_PROGRESS`; the definitions belong to the device repository, and the sibling records
+  list them as board files (`paths = ["package/BootProgress.c", "scripts/build-boot-progress.py", …]`
+  in the ishtar and sheng records). `grep` across this workspace finds no `build-boot-progress.py`,
+  and the flag that would use it requires three more (`XNU_NATIVE_UFS=1`,
+  `XNU_OWNER_ROOT_AUDIT=1`, `XNU_SOURCE_CORECRYPTO14=1`, `build-xnu-4k-baseline.sh:82-88`). odin does
+  not have a progress writer and is not going to invent one in the dark: what it does have with a
+  panel nobody can read is a reason to keep the boot returning on its own, which is exactly the trade
+  already recorded in `[payload]`.
+
+The chain, measured rather than described, is therefore:
+
+```
+CONFIG_XNU_NATIVE_UFS=y ─┬─ libVerifiedRootProbe.a ─ build-verified-root-probe.py
+                         │    └─ requires XNU_SOURCE_CORECRYPTO14=1 and CRYPTO_BOOTSTRAP="prelinked"  (both already set)
+                         │        └─ requires build/verified-root-systemos/verification.json          (root policy: not built yet)
+                         │            └─ needs CONFIG_XNU_VERIFIED_ROOT_PROBE=y, OWNER_ROOT_AUDIT=y,
+                         │               OWNER_ROOT_TRUST=y (which needs NATIVE_VIRTIO_BLOCK=y), BOOT_PROGRESS=y
+                         └─ libBootProgress.a ─ scripts/build-boot-progress.py + package/BootProgress.c
+                                                   (a device-repository file odin does not have)
+CONFIG_XNU_NATIVE_RAM_BLOCK=y ─ requires XNU_NATIVE_AES=y (already set) and the RamBlock archive (built)
+```
+
+**3. The reverted state builds, and the bytes are the bytes that were booted.** After restoring
+`configs/odin_defconfig` (which needed `./unixnu defconfig odin_defconfig` re-run - editing the file
+alone does not touch the resolved `.config`, another trap worth naming) the same command completed and
+printed `kernel/kernel.macho sha256 4fc100be…`. That is the same image content rebuilt an hour later,
+not the artifact the v10 payloads were packaged from: kernel digests move with build timestamps, like
+the archives' and the FD's. The recorded bytes were therefore restored from the snapshot and
+re-verified - `14d587cdfe65d49a7860dc36bb7119c4291ce510cade384408cdb66007a10e3f` for `kernel.macho`
+and `a12496ad…` for `kernel.json` - so the tree once again holds the kernel that is inside
+`/tmp/odin-payload-v10.img` (`860d63a4…`) and `/tmp/odin-fd-v10.img` (`673a93a1…`), both re-hashed
+here and unchanged.
+
+What this changes in the plan: "enablement is two edits plus a seed" is withdrawn. Enablement is a
+chain, its two ends are a verified-root policy bundle and a boot-progress provider, and the driver
+cannot enter a kernel until both are closed - which also means the device milestones listed above are
+gated behind them, since `native-ufs-probe` and `native-ufs-diagnostics` are code inside the driver
+that is not yet linkable. The two ends differ in kind: the policy bundle is built from the selected
+root image, which is on this machine, so it is host work; the progress provider is a device-repository
+file this port does not have, and odin has no readable panel to write one for, so its shape has to be
+decided against the observation channel rather than guessed.
 
 ## Still required, and why nothing was invented for them
 
