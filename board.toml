@@ -187,6 +187,7 @@ windows = [
 # at the same moment, never before.
 
 [payload]
+dram_size = "0x200000000"
 volume = "ODIN"
 # Measured on this unit, 2026-11-06, with three `fastboot boot` temp boots and nothing written to any
 # partition: 85020672 bytes sends and answers Booting OKAY, 202461184 bytes (a 192 MiB volume plus the
@@ -219,6 +220,7 @@ unixnu = "../UniXNU"
 "ipados-17.7.11-21H461" = "odin_defconfig"
 
 [payload.adt]
+tool = "scripts/make-odin-adt.py"
 # Must match the ADT identity of the selected OS profile; confirm with ./unixnu status --json.
 chip_id = "207"
 # Platform seed: supply through --unique-chip-id, never commit it.
