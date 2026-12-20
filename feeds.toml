@@ -1,4 +1,4 @@
 [[source]]
 name = "ShengUfs"
 kind = "driver"
-local = "../device/package/ufs"
+local = "device/package/ufs"
