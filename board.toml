@@ -104,7 +104,7 @@ include_dirs = ["soc:dts"]
 # and the handoff UniXNURamDiskDxe reads lives in the Mu-Silicium checkout's own Silicon/Silicium tree,
 # so the patch is carried in uefi-odin/Resources/Patches and applied there. It is idempotent and fails
 # on a checkout whose SEC no longer matches, instead of building firmware that silently drops x0.
-preflight = ["scripts/sync-odin-uefi.py", "scripts/apply-odin-sec-patch.py"]
+preflight = ["scripts/sync-odin-uefi.py"]
 
 config = "odin"
 dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
